@@ -26,6 +26,8 @@ def _admin(client):
 
 
 def test_five_profiles_have_private_independent_configs_and_urls(make_app, monkeypatch, synthetic_child):
+    from mcp_admin_core.launch_policy import LaunchPolicy, set_launch_policy
+
     client = make_app({
         "mcp_auth_token": "default-secret",
         "connection": {"odoo_url": "https://odoo.example", "odoo_db": "one-db",
@@ -33,6 +35,9 @@ def test_five_profiles_have_private_independent_configs_and_urls(make_app, monke
         "proxy": {"timeout": 1800, "bearer_token": "default-only-bearer"},
         "mcp_server": {"command": "", "args": [], "port": 59999, "env": {}},
     })
+    # Keep covering products which deliberately select the previous six-account ceiling.
+    set_launch_policy(LaunchPolicy(command="fixed-child", max_extra_profiles=5, profile_child_memory_mib=100,
+                                   connection_keys=frozenset({"odoo_url", "odoo_db", "odoo_username", "odoo_password"})))
     assert client.get("/api/profiles").status_code == 401
     auth = _admin(client)
     assert client.get("/api/profiles", headers=auth).json()["profiles"][0]["id"] == "default"

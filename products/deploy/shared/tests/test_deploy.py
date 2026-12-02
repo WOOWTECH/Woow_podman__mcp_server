@@ -6,6 +6,8 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -31,6 +33,24 @@ def test_catalog_covers_active_paas_apps_and_uses_separate_ports():
     assert len({item["default_port"] for item in catalog["products"].values()}) == len(names)
     assert "odoo-manage" not in names
     assert "vk" not in names
+
+
+def test_installer_and_release_verifier_resolve_odoo_override_and_old_product_tags():
+    spec = importlib.util.spec_from_file_location("preflight", SHARED.parent / "release_preflight.py")
+    preflight = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(preflight)
+    catalog = module("catalog").load()
+    assert catalog["paas_source_commit"] == "48f394d6fbce3c38a22b75f06e51ec208f230d91"
+    assert catalog["image_version"] == "paas-48f394d-podman.3"
+    for product in catalog["products"]:
+        fields = subprocess.check_output([sys.executable, str(SHARED / "catalog.py"), "get", product]).split(b"\0")
+        assert len(fields) == 6 and fields[-1] == b""
+        expected = "paas-48f394d-podman.4" if product == "odoo" else "paas-48f394d-podman.3"
+        assert fields[3].decode() == expected
+        if product == "headscale":
+            expected = "0.1.7-podman.2"
+        _, reference = preflight.release_reference(PRODUCTS.parent, product)
+        assert reference == f"localhost/woow-{product}-mcp-admin:{expected}"
 
 
 def test_first_boot_keeps_existing_config_and_n8n_child_bearer(tmp_path):
@@ -173,6 +193,42 @@ def test_restore_revoked_refuses_a_weak_password_and_a_used_volume(tmp_path):
     (target / "config.json").write_text("{}")
     with pytest.raises(ValueError):
         restore("emqx", source, target, "installed-secret-password")
+
+
+def test_odoo_restore_keeps_twenty_profiles_and_revokes_all_tokens(tmp_path):
+    pytest.importorskip("mcp_admin_core.restore_guard")
+    source, target = tmp_path / "backup", tmp_path / "volume"
+    source.mkdir()
+    target.mkdir()
+    seed_backup(source)
+    root = json.loads((source / "config.json").read_text())
+    child = json.loads((source / "profiles" / PROFILE / "config.json").read_text())
+    for number in range(2, 20):
+        pid = f"{number:024x}"
+        directory = source / "profiles" / pid
+        directory.mkdir()
+        root["profile_index"][pid] = {"label": f"Account {number}", "port": 18001 + number}
+        value = {**child, "mcp_server": {"port": 18001 + number},
+                 "mcp_auth_token": f"synthetic-token-{number}",
+                 "connection": {"odoo_username": f"user-{number}", "odoo_password": f"fixture-key-{number}"}}
+        (directory / "config.json").write_text(json.dumps(value))
+        (directory / "config.json").chmod(0o600)
+    (source / "config.json").write_text(json.dumps(root))
+    before = {p.relative_to(source): p.read_bytes() for p in source.rglob("config.json")}
+    assert len(before) == 20
+    module("restore-revoked").restore("odoo", source, target, "installed-secret-password")
+    restored_root = json.loads((target / "config.json").read_text())
+    assert restored_root["admin_password"] == "installed-secret-password"
+    assert restored_root["profile_index"] == root["profile_index"]
+    for relative, raw in before.items():
+        old, restored = json.loads(raw), json.loads((target / relative).read_text())
+        for key in ("connection", "mcp_server", "tools"):
+            assert restored[key] == old[key]
+        assert restored["mcp_auth_token"] == "" and restored["mcp_auth_revoked"] is True
+        assert restored["admin_session_generation"] != old["admin_session_generation"]
+        assert restored["mcp_auth_generation"] != old["mcp_auth_generation"]
+        assert (target / relative).stat().st_mode & 0o777 == 0o600
+        assert (source / relative).read_bytes() == raw
 
 
 def test_restore_revoked_drops_k8s_derived_files_but_not_unknown_ones(tmp_path):

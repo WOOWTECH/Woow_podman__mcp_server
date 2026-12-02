@@ -4,7 +4,7 @@
 #
 # HEAD must already be on origin/main (run `git fetch origin` first), as the unsigned install
 # requires. The build context is `git archive HEAD`, so ignored or untracked files never reach
-# an image. Tags are the ones the installer looks up (catalog image_version, Headscale VERSION).
+# an image. Tags use the catalog's per-product override or shared image_version, and Headscale VERSION.
 # Install or upgrade the result with a signed manifest, or with --skip-release-signature.
 set -euo pipefail
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
@@ -17,8 +17,8 @@ revision=$(git -C "$REPO" rev-parse HEAD)
 git -C "$REPO" merge-base --is-ancestor "$revision" refs/remotes/origin/main \
   || die "HEAD is not on origin/main; fetch and check out a merged commit"
 mapfile -t known < <(python3 "$DEPLOY/shared/catalog.py" list | cut -f1)
-read -r canonical version < <(python3 -c \
-  'import json, sys; c = json.load(open(sys.argv[1])); print(c["paas_source_commit"], c["image_version"])' \
+canonical=$(python3 -c \
+  'import json, sys; print(json.load(open(sys.argv[1]))["paas_source_commit"])' \
   "$DEPLOY/catalog.json")
 if (($#)); then products=("$@"); else products=("${known[@]}"); fi
 for product in "${products[@]}"; do
@@ -37,6 +37,9 @@ for product in "${products[@]}"; do
       --build-arg "CANONICAL_SOURCE=$canonical" --build-arg "RELEASE_BUILD_ID=$build_id" \
       -t "$tag" -f "$context/products/deploy/headscale/Dockerfile" "$context/products"
   else
+    mapfile -d '' -t meta < <(python3 "$context/products/deploy/shared/catalog.py" get "$product")
+    ((${#meta[@]} == 5)) || die "invalid catalog product: $product"
+    version=${meta[3]}
     tag="localhost/woow-$product-mcp-admin:$version"
     podman build --format docker --label "org.opencontainers.image.revision=$revision" \
       --label "io.woowtech.canonical-source=$canonical" --label "io.woowtech.release-build=$build_id" \

@@ -71,3 +71,30 @@ def test_shared_image_version_must_name_the_fork_base(tmp_path: Path, monkeypatc
 
     with pytest.raises(ValueError, match="fork base"):
         module.check()
+
+
+@pytest.mark.parametrize("override", ["paas-1111111-podman.4", "paas-0000000-podman.",
+                                     "paas-0000000-podman.4\n", "latest", "", None, 4])
+def test_invalid_product_override_is_rejected(tmp_path, monkeypatch, override):
+    module = load(tmp_path, monkeypatch)
+    write_tree(tmp_path)
+    path = tmp_path / "deploy/catalog.json"
+    catalog = json.loads(path.read_text())
+    catalog["products"] = {"odoo": {"image_version": override}}
+    path.write_text(json.dumps(catalog))
+    with pytest.raises(ValueError, match="odoo image version"):
+        module.check()
+
+
+def test_product_override_keeps_shared_version_and_headscale_separate(tmp_path, monkeypatch):
+    module = load(tmp_path, monkeypatch)
+    write_tree(tmp_path)
+    path = tmp_path / "deploy/catalog.json"
+    catalog = json.loads(path.read_text())
+    catalog["products"] = {"odoo": {"image_version": "paas-0000000-podman.4"}, "emqx": {}}
+    path.write_text(json.dumps(catalog))
+    assert module.check()["shared_image_version"] == "paas-0000000-podman.1"
+    catalog["products"]["headscale"] = {"image_version": "paas-0000000-podman.4"}
+    path.write_text(json.dumps(catalog))
+    with pytest.raises(ValueError, match="Headscale uses its VERSION"):
+        module.check()

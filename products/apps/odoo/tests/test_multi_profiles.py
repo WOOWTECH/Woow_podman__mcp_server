@@ -6,6 +6,8 @@ import asyncio
 import json
 import os
 
+import pytest
+
 from fastapi.testclient import TestClient
 
 import mcp_admin_core.config.store as store_mod
@@ -18,7 +20,8 @@ from odoo_mcp_admin.main import LAUNCH_POLICY, app
 import odoo_mcp_admin.routers.config as config_router
 
 
-def test_five_odoo_accounts_same_database_are_fixed_to_separate_profiles(tmp_path, monkeypatch):
+@pytest.mark.parametrize("extras,memory_mib", [(5, 1536), (19, 3072)])
+def test_odoo_accounts_same_database_are_fixed_to_separate_profiles(tmp_path, monkeypatch, extras, memory_mib):
     path = tmp_path / "config.json"
     seed = json.loads(json.dumps(store_mod._DEFAULT_CONFIG))
     seed["connection"] = {"odoo_url": "https://odoo.example", "odoo_db": "shared",
@@ -29,7 +32,7 @@ def test_five_odoo_accounts_same_database_are_fixed_to_separate_profiles(tmp_pat
     monkeypatch.setenv("MCP_ADMIN_CONFIG", str(path))
     monkeypatch.setattr(store_mod, "_instance", None)
     set_launch_policy(LAUNCH_POLICY)
-    monkeypatch.setattr(profiles_mod, "_memory_limit_mib", lambda: 1024)
+    monkeypatch.setattr(profiles_mod, "_memory_limit_mib", lambda: memory_mib)
 
     async def no_child(_self):
         return False
@@ -58,7 +61,7 @@ def test_five_odoo_accounts_same_database_are_fixed_to_separate_profiles(tmp_pat
     auth = {"Authorization": f"Bearer {login.json()['token']}"}
 
     profiles = []
-    for number in range(1, 6):
+    for number in range(1, extras + 1):
         created = client.post("/api/profiles", json={"label": f"User {number}"}, headers=auth)
         assert created.status_code == 201, created.text
         profile_id = created.json()["id"]
@@ -73,8 +76,8 @@ def test_five_odoo_accounts_same_database_are_fixed_to_separate_profiles(tmp_pat
         assert token.status_code == 200
         profiles.append((profile_id, token.json()["value"], number))
 
-    assert len({token for _, token, _ in profiles}) == 5
-    assert len({row["port"] for row in client.get("/api/profiles", headers=auth).json()["profiles"][1:]}) == 5
+    assert len({token for _, token, _ in profiles}) == extras
+    assert len({row["port"] for row in client.get("/api/profiles", headers=auth).json()["profiles"][1:]}) == extras
     for profile_id, token, number in reversed(profiles):
         selected = {**auth, "X-MCP-Profile": profile_id}
         result = client.post("/api/config/test", headers=selected)

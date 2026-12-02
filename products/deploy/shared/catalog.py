@@ -42,7 +42,7 @@ def main() -> None:
             raise SystemExit(f"unknown product: {sys.argv[2]}")
         fields = (
             product["package"], product["module"], str(product["default_port"]),
-            data["image_version"], product.get("installer", "shared"),
+            product.get("image_version", data["image_version"]), product.get("installer", "shared"),
         )
         sys.stdout.buffer.write("\0".join(fields).encode() + b"\0")
     else:

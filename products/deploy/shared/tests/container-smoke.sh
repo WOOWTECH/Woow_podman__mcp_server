@@ -19,6 +19,11 @@ password="$PRODUCT-mcp-smoke-password-$suffix"
 jwt="$PRODUCT-mcp-smoke-jwt-$suffix"
 port=18990
 memory=1g
+memory_bytes=1073741824
+if [[ $PRODUCT == odoo ]]; then
+  memory=3g memory_bytes=3221225472
+  export SMOKE_PROFILE_COUNT=20
+fi
 work=$(mktemp -d)
 
 cleanup() {
@@ -53,7 +58,7 @@ profiles() { python3 "$TESTS/profile-smoke.py" "$@" "$container" "http://127.0.0
 
 start
 # The core sizes extra profiles from this file; the Quadlet sets the same --memory.
-[[ $(podman exec "$container" cat /sys/fs/cgroup/memory.max) == 1073741824 ]]
+[[ $(podman exec "$container" cat /sys/fs/cgroup/memory.max) == "$memory_bytes" ]]
 [[ $(podman exec "$container" python -c 'import os; print(oct(os.stat("/data/config.json").st_mode & 0o777))') == 0o600 ]]
 smoke
 profiles setup
@@ -63,6 +68,20 @@ start
 smoke
 after=$(podman exec "$container" sha256sum /data/config.json | cut -d' ' -f1)
 [[ $after == "$before" ]]
+profiles restarted
+
+if [[ $PRODUCT == odoo ]]; then
+  # Reuse the SAME data at 1g: retain all 20 configs/tokens, admit only four children.
+  podman rm -f "$container" >/dev/null
+  memory=1g
+  start
+  [[ $(podman exec "$container" cat /sys/fs/cgroup/memory.max) == 1073741824 ]]
+  profiles low-memory
+  podman rm -f "$container" >/dev/null
+  memory=3g
+  start
+  profiles restarted
+fi
 
 # Restore the exported volume the way manage.sh restore does, into a fresh volume.
 podman rm -f "$container" >/dev/null

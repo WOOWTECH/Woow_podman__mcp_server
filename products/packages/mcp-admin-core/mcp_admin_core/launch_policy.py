@@ -56,6 +56,12 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping
 
+# Persisted profile indexes, product policies and shared resource bounds use
+# the same ceiling. Products may choose a lower limit; cgroup admission still
+# limits how many children can actually run.
+MAX_EXTRA_PROFILES = 19
+DEFAULT_PROFILE_MEMORY_RESERVE_MIB = 256
+
 # 不論有沒有政策都不允許由設定注入的環境變數：會改變直譯器／動態連結器行為、或可關掉上游防護。
 BLOCKED_ENV_NAMES: frozenset[str] = frozenset(
     {
@@ -152,15 +158,21 @@ class LaunchPolicy:
     max_extra_profiles: int = 3
     # Conservative memory allowance per child for cgroup admission control.
     profile_child_memory_mib: int = 160
+    # Product admission can reserve more for the gateway and minimum request budget.
+    profile_memory_reserve_mib: int = DEFAULT_PROFILE_MEMORY_RESERVE_MIB
 
     def __post_init__(self) -> None:
         if not self.command:
             raise ValueError("LaunchPolicy.command is required")
-        if isinstance(self.max_extra_profiles, bool) or not isinstance(self.max_extra_profiles, int) or not 0 <= self.max_extra_profiles <= 5:
-            raise ValueError("max_extra_profiles must be between 0 and 5")
+        if (isinstance(self.max_extra_profiles, bool) or not isinstance(self.max_extra_profiles, int)
+                or not 0 <= self.max_extra_profiles <= MAX_EXTRA_PROFILES):
+            raise ValueError(f"max_extra_profiles must be between 0 and {MAX_EXTRA_PROFILES}")
         if (isinstance(self.profile_child_memory_mib, bool) or not isinstance(self.profile_child_memory_mib, int)
                 or not 32 <= self.profile_child_memory_mib <= 1024):
             raise ValueError("profile_child_memory_mib must be between 32 and 1024")
+        if (isinstance(self.profile_memory_reserve_mib, bool) or not isinstance(self.profile_memory_reserve_mib, int)
+                or not DEFAULT_PROFILE_MEMORY_RESERVE_MIB <= self.profile_memory_reserve_mib <= 16384):
+            raise ValueError("profile_memory_reserve_mib must be between 256 and 16384")
         if not self.non_env_connection_keys <= self.connection_keys:
             raise ValueError("non_env_connection_keys must be a subset of connection_keys")
         if not self.url_connection_keys <= self.connection_keys:

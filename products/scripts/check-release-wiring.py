@@ -34,8 +34,18 @@ def check() -> dict[str, str]:
             or "IMAGE=$IMAGE" not in install
             or "IMAGE" not in render_vars):
         raise ValueError("Headscale signed image renderer is not wired to release gate")
-    if not catalog["image_version"].startswith(f"paas-{fork_base[:7]}-podman."):
-        raise ValueError("shared image version and PaaS fork base differ")
+    if not re.fullmatch(r"[0-9a-f]{40}", fork_base):
+        raise ValueError("invalid PaaS fork base")
+    versions = {"shared": catalog["image_version"]}
+    for name, item in catalog.get("products", {}).items():
+        if "image_version" in item:
+            if name == "headscale":
+                raise ValueError("Headscale uses its VERSION, not an image_version override")
+            versions[name] = item["image_version"]
+    for name, image_version in versions.items():
+        if (not isinstance(image_version, str)
+                or not re.fullmatch(rf"paas-{fork_base[:7]}-podman\.[1-9][0-9]*", image_version)):
+            raise ValueError(f"{name} image version must name the PaaS fork base and release number")
     return {
         "fork_base": fork_base,
         "headscale_version": version,

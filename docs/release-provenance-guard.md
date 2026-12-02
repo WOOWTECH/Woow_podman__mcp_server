@@ -13,6 +13,15 @@ still compares the products with a canonical PaaS checkout. That comparison
 fails as soon as Podman changes product source, so the signed path needs a
 redesign before a signing key is used again. Until then, releases are unsigned.
 
+The shared image version is the fallback; `products.<name>.image_version` in
+the catalog can select a separate release for one product. The installer,
+build script and verifier all honor it. Odoo's 20-account release uses
+`paas-48f394d-podman.4` while the other shared products stay on `.3` and
+Headscale keeps its own `VERSION`. Build only `odoo` for this release; the
+clean-checkout and merged-main gates are unchanged. See the
+[Odoo release runbook](odoo-20-accounts.md), including explicit upgrade
+`--memory 3g` and rollback of the previous env, units and data.
+
 ## Release record and operator path
 
 The release authority signs the exact bytes of a JSON manifest with an

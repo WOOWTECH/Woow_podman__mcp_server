@@ -245,7 +245,7 @@ def release_reference(repo: Path, product: str) -> tuple[dict, str]:
     if product not in catalog.get("products", {}):
         fail("unknown catalog product")
     version = (repo / "products/deploy/headscale/VERSION").read_text().strip() \
-        if product == "headscale" else catalog["image_version"]
+        if product == "headscale" else catalog["products"][product].get("image_version", catalog["image_version"])
     return catalog, f"localhost/woow-{product}-mcp-admin:{version}"
 
 

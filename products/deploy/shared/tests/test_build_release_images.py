@@ -109,6 +109,29 @@ class BuildReleaseImagesTests(unittest.TestCase):
             self.assertIn("not on origin/main", result.stderr)
             self.assertFalse((base / "builds.log").exists())
 
+    def test_product_override_is_used_without_changing_other_build_tags(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            repo, env = self.fixture(base)
+            path = repo / "products/deploy/catalog.json"
+            catalog = json.loads(path.read_text())
+            catalog["products"]["odoo"] = {
+                "package": "woow-odoo-mcp-server", "module": "odoo_mcp_admin.main:app",
+                "default_port": 18504, "image_version": "paas-1111111-podman.4"}
+            path.write_text(json.dumps(catalog))
+            app = repo / "products/apps/odoo"
+            app.mkdir()
+            (app / "Dockerfile").write_text("FROM scratch\n")
+            self.git(repo, "add", ".")
+            self.git(repo, "commit", "-qm", "Odoo-only release")
+            self.git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+            result = self.build(repo, env, "odoo", "emqx")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            builds = (base / "builds.log").read_text().splitlines()
+            self.assertEqual(len(builds), 2)
+            self.assertIn("-t localhost/woow-odoo-mcp-admin:paas-1111111-podman.4", builds[0])
+            self.assertIn("-t localhost/woow-emqx-mcp-admin:paas-1111111-podman.1", builds[1])
+
     def test_local_changes_or_an_unknown_product_build_nothing(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)

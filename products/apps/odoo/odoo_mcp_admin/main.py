@@ -9,7 +9,8 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 from mcp_admin_core.app import create_app
-from mcp_admin_core.launch_policy import LaunchPolicy
+from mcp_admin_core.launch_policy import MAX_EXTRA_PROFILES, LaunchPolicy
+from mcp_admin_core.request_budget import minimum_gateway_memory_mib
 from mcp_admin_core.routers.health import make_health_router
 from mcp_admin_core.routers.logs import create_logs_router
 from mcp_admin_core.routers.tools import create_tools_router
@@ -44,8 +45,9 @@ LAUNCH_POLICY = LaunchPolicy(
         ("odoo_password", "API Key"),
     ),
     normalize_connection=config.normalize_connection_update,
-    max_extra_profiles=5,
+    max_extra_profiles=MAX_EXTRA_PROFILES,
     profile_child_memory_mib=100,
+    profile_memory_reserve_mib=minimum_gateway_memory_mib(),
 )
 
 app = create_app(

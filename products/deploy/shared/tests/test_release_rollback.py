@@ -7,6 +7,7 @@ rootless Podman volume; it never names a live product or Quadlet.
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -17,6 +18,7 @@ import subprocess
 import tempfile
 import textwrap
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -32,6 +34,60 @@ def executable(path: Path, body: str) -> None:
     path.chmod(0o700)
 
 
+class RollbackEnvironmentTests(unittest.TestCase):
+    def test_every_volume_operation_uses_the_same_home_and_cleans_up_before_it_is_removed(self):
+        """Replay the real rollback fixture with a HOME-scoped volume store, without Podman."""
+        for unsigned in (False, True):
+            for memory in ("", "3g"):
+                with self.subTest(unsigned=unsigned, memory=memory), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    executable(root / "bin/podman", """
+                        #!/usr/bin/env python3
+                        import hashlib, json, os, pathlib, shutil, subprocess, sys
+                        args = sys.argv[1:]
+                        registry = pathlib.Path(os.environ['QA_PODMAN_REGISTRY'])
+                        user_home = pathlib.Path(os.environ['HOME'])
+                        assert user_home.is_dir(), 'Podman HOME was removed before volume cleanup'
+                        registry.mkdir(parents=True, exist_ok=True)
+                        with (registry / 'calls.jsonl').open('a') as log:
+                            log.write(json.dumps({'home': str(user_home), 'args': args}) + '\\n')
+                        if args[0] == 'ps':
+                            sys.exit(0)
+                        if args[0] == 'unshare':
+                            sys.exit(subprocess.run(args[1:]).returncode)
+                        assert args[0] == 'volume', args
+                        action = args[1]
+                        name = args[-1] if action == 'inspect' else args[2]
+                        assert name.startswith('qa_release_rollback_'), name
+                        store = registry / hashlib.sha256(str(user_home).encode()).hexdigest()
+                        volume = store / name
+                        if action == 'create':
+                            volume.mkdir(parents=True, exist_ok=True)
+                        elif action == 'exists':
+                            sys.exit(0 if volume.is_dir() else 1)
+                        elif action == 'inspect':
+                            assert volume.is_dir(), 'volume is not in this HOME'
+                            print(volume)
+                        elif action == 'rm':
+                            shutil.rmtree(volume)
+                        elif action == 'export':
+                            subprocess.run(['tar', '-cf', args[args.index('-o') + 1],
+                                            '-C', str(volume), '.'], check=True)
+                        elif action == 'import':
+                            subprocess.run(['tar', '-xf', args[3], '-C', str(volume)], check=True)
+                        else:
+                            raise AssertionError(args)
+                    """)
+                    registry = root / "registry"
+                    with patch.dict(os.environ, PATH=str(root / "bin") + os.pathsep + os.environ["PATH"],
+                                    QA_PODMAN_REGISTRY=str(registry)):
+                        ReleaseRollbackTests().shared_upgrade_rollback(unsigned=unsigned, memory=memory)
+                    calls = [json.loads(line) for line in (registry / "calls.jsonl").read_text().splitlines()]
+                    self.assertEqual(len({call["home"] for call in calls}), 1)
+                    self.assertEqual(calls[-1]["args"][:2], ["volume", "rm"])
+                    self.assertFalse(list(registry.glob("*/qa_release_rollback_*")))
+
+
 @unittest.skipUnless(shutil.which("podman"), "rootless Podman is required")
 class ReleaseRollbackTests(unittest.TestCase):
     def test_shared_upgrade_restores_unit_volume_and_auth_after_later_failure(self):
@@ -40,13 +96,18 @@ class ReleaseRollbackTests(unittest.TestCase):
     def test_unsigned_shared_upgrade_passes_the_choice_on_and_still_rolls_back(self):
         self.shared_upgrade_rollback(unsigned=True)
 
-    def shared_upgrade_rollback(self, unsigned: bool) -> None:
+    def test_explicit_memory_upgrade_restores_the_previous_env_and_limit(self):
+        self.shared_upgrade_rollback(unsigned=False, memory="3g")
+
+    def test_unsigned_explicit_memory_upgrade_restores_the_previous_env_and_limit(self):
+        self.shared_upgrade_rollback(unsigned=True, memory="3g")
+
+    def shared_upgrade_rollback(self, unsigned: bool, memory: str = "") -> None:
         product = "qa_release_rollback_" + secrets.token_hex(4)
         app = product + "-mcp-admin"
         volume = app.replace("-", "_") + "_data"
-        created = False
-        try:
-            with tempfile.TemporaryDirectory(prefix="qa-release-rollback-") as directory:
+        with tempfile.TemporaryDirectory(prefix="qa-release-rollback-") as directory:
+            with ExitStack() as cleanup:
                 root = Path(directory)
                 lifecycle = root / "products/deploy/shared/lifecycle.sh"
                 lifecycle_source = (ROOT / "products/deploy/shared/lifecycle.sh").read_text()
@@ -56,6 +117,8 @@ class ReleaseRollbackTests(unittest.TestCase):
                     "${1:-$QA_BACKUP_ROOT}"))
                 shutil.copy2(ROOT / "products/deploy/shared/rotate-restored-auth.py",
                              lifecycle.parent / "rotate-restored-auth.py")
+                shutil.copy2(ROOT / "products/deploy/shared/validate_env.py",
+                             lifecycle.parent / "validate_env.py")
                 library = root / "scripts/lib/quadlet-lib.sh"
                 library.parent.mkdir(parents=True)
                 shutil.copy2(ROOT / "scripts/lib/quadlet-lib.sh", library)
@@ -63,6 +126,7 @@ class ReleaseRollbackTests(unittest.TestCase):
                     stream.write("\nql_require_rootless() { :; }\n"
                                  "ql_require_user_systemd() { :; }\n"
                                  "ql_lock() { :; }\n"
+                                 "ql_wait_http() { :; }\n"
                                  "ql_wait_container_healthy() { :; }\n")
                 executable(root / "products/deploy/release-gate.sh", """
                     #!/usr/bin/env bash
@@ -90,10 +154,18 @@ class ReleaseRollbackTests(unittest.TestCase):
                     [[ $1 == "$QA_PRODUCT" ]]
                     if [[ $2 == smoke ]]; then exit 0; fi
                     cat "$QA_SYSTEMD_STATE" > "$QA_AT_INSTALL"
+                    [[ $2 == install ]]
+                    shift 2
                     if [[ $QA_UNSIGNED == 1 ]]; then
-                      [[ $2 == install && $3 == --skip-release-signature && $# == 3 ]]
+                      [[ $1 == --skip-release-signature ]]; shift
                     else
-                      [[ $2 == install && $3 == --release-manifest && $5 == --source-checkout ]]
+                      [[ $1 == --release-manifest && $3 == --source-checkout ]]; shift 4
+                    fi
+                    if [[ -n $QA_MEMORY ]]; then
+                      [[ $# == 2 && $1 == --memory && $2 == "$QA_MEMORY" ]]
+                      printf 'MCP_MEMORY_LIMIT=%s\n' "$QA_MEMORY" > "$QA_ENV_FILE"
+                    else
+                      [[ $# == 0 ]]
                     fi
                     touch "$QA_ARGS_OK"
                     printf 'Image=synthetic-new\n' > "$QA_OLD_UNIT"
@@ -124,15 +196,13 @@ class ReleaseRollbackTests(unittest.TestCase):
                 """)
                 systemd_state = root / "systemd-state"
                 systemd_state.write_text("active")
-                command("podman", "volume", "create", volume)
-                created = True
-                mountpoint = Path(command("podman", "volume", "inspect", "--format",
-                                          "{{.Mountpoint}}", volume).stdout.strip())
-                (mountpoint / "payload.txt").write_text("original\n")
-                (mountpoint / "config.json").write_text(json.dumps({
-                    "admin_password": "synthetic-only-password",
-                    "admin_session_generation": "before-restore"}) + "\n")
+                env_file = root / "home/.config" / app / f"{app}.env"
+                env_file.parent.mkdir(parents=True)
+                old_env = b"MCP_ADMIN_BIND=127.0.0.1\nMCP_ADMIN_PORT=18099\nMCP_MEMORY_LIMIT=1g\n"
+                env_file.write_bytes(old_env)
+                env_file.chmod(0o600)
                 env = dict(os.environ,
+                           HOME=str(root / "home"), QA_ENV_FILE=str(env_file), QA_MEMORY=memory,
                            PATH=str(root / "bin") + os.pathsep + os.environ["PATH"],
                            QL_STATE_ROOT=str(root / "state"), QA_PRODUCT=product,
                            QA_BACKUP_ROOT=str(root / "backups" / app),
@@ -142,9 +212,21 @@ class ReleaseRollbackTests(unittest.TestCase):
                            QA_AT_INSTALL=str(root / "at-install"),
                            QA_ARGS_OK=str(root / "args-ok"),
                            QA_UNSIGNED="1" if unsigned else "0")
+                # Rootless storage follows HOME: setup, lifecycle and teardown must
+                # all see the same store. Remove its volume before deleting this HOME.
+                command("podman", "volume", "create", volume, env=env)
+                cleanup.callback(command, "podman", "volume", "rm", volume, env=env)
+                mountpoint = Path(command("podman", "volume", "inspect", "--format",
+                                          "{{.Mountpoint}}", volume, env=env).stdout.strip())
+                (mountpoint / "payload.txt").write_text("original\n")
+                (mountpoint / "config.json").write_text(json.dumps({
+                    "admin_password": "synthetic-only-password",
+                    "admin_session_generation": "before-restore"}) + "\n")
                 release = (["--skip-release-signature"] if unsigned else
                            ["--release-manifest", str(root / "approved.json"),
                             "--source-checkout", str(root / "canonical")])
+                if memory:
+                    release += ["--memory", memory]
                 outcome = subprocess.run(
                     ["bash", str(lifecycle), product, "upgrade", *release],
                     env=env, text=True, capture_output=True, timeout=100,
@@ -163,15 +245,14 @@ class ReleaseRollbackTests(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(old_unit.read_bytes()).hexdigest(), old_sha)
                 self.assertFalse(new_unit.exists())
                 self.assertEqual((state / "manifest").read_text(), original_manifest)
+                self.assertEqual(env_file.read_bytes(), old_env)
+                self.assertEqual(env_file.stat().st_mode & 0o777, 0o600)
                 restored_mount = Path(command("podman", "volume", "inspect", "--format",
-                                              "{{.Mountpoint}}", volume).stdout.strip())
+                                              "{{.Mountpoint}}", volume, env=env).stdout.strip())
                 self.assertEqual((restored_mount / "payload.txt").read_text(), "original\n")
                 config = json.loads((restored_mount / "config.json").read_text())
                 self.assertNotIn(config["admin_session_generation"], ("before-restore", "mutated"))
                 self.assertEqual(systemd_state.read_text(), "active")
-        finally:
-            if created:
-                command("podman", "volume", "rm", volume)
 
     def test_headscale_upgrade_restores_previous_unit_after_installer_failure(self):
         with tempfile.TemporaryDirectory(prefix="qa-headscale-release-rollback-") as directory:

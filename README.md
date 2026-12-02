@@ -31,6 +31,9 @@ Product install and upgrade require one of two things:
   image that `products/deploy/build-release-images.sh` built from merged `main`.
 
 See the [release proof and trust limits](docs/release-provenance-guard.md).
+Odoo supports 20 accounts with a separate `.4` image version and a 3g default
+for new installs. Existing upgrades keep their memory limit unless `--memory`
+is supplied; see the [Odoo delivery and verification runbook](docs/odoo-20-accounts.md).
 The paths above are placeholders. Product installers reject `--rebuild` and
 require a prebuilt, reviewed image.
 
