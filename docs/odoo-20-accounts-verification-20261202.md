@@ -6,8 +6,8 @@ Branch: `feat/odoo-20-accounts-20261202`, based on
 `98c2a1f14f957407e0bb5dc0da97ce3b105b56d7` of `WOOWTECH/woow-mcp-server`.
 This is local source/harness evidence; no image was built or deployed.
 Final focused suites below include the Odoo-specific 546 MiB reserve port.
-The earlier full-core and UI runs are retained separately; full-core was not
-rerun after the capacity fix, as requested by the owner.
+The earlier full-core and UI runs are retained separately; the capacity fix
+was followed by the focused suites below. The complete suite remains a CI gate.
 
 ## Observed results
 
