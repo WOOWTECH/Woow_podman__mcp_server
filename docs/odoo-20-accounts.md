@@ -13,7 +13,7 @@
 `paas-48f394d-podman.4`。Headscale 的 `VERSION` 仍為 `0.1.7-podman.2`。
 `shared/catalog.py`、`build-release-images.sh`、`release_preflight.py` 都使用
 同一個「產品覆寫，否則共用版本」規則；release wiring 驗證覆寫也符合 fork base。
-本次發行只建置 Odoo，其他產品保留既有映像。
+下列正式發行步驟只建置 Odoo，其他產品保留既有版本。
 
 Odoo 的 20 帳號包含預設帳號。每個帳號有獨立設定、token、工具權限、連線及
 子行程 port。第 21 個回 HTTP 409／`profile_limit_reached`。其他產品的
@@ -116,7 +116,7 @@ Odoo container smoke 在 3g 建立 20 帳號並拒絕第 21 個、逐一 initial
 保留現行 clean main gate：`HEAD` 必須已合併於 fetched `origin/main`、checkout
 乾淨。builder 使用 `git archive HEAD`，映像須帶正確 revision、fork base 與
 build ID。feature branch 的測試映像不可繞過 release gate 當正式發行。
-由擁有者排程，合併後只執行：
+確認目標主機後，再執行：
 
 ```bash
 git fetch origin
@@ -134,6 +134,18 @@ products/deploy/manage.sh odoo upgrade --skip-release-signature --memory 3g  # �
 installer 固定寫入驗證後的 image ID，維持 `Pull=never`。以上沿用現有 owner-approved
 unsigned 流程；signed 流程仍有 fork 與 canonical source parity 不相等的既有限制，
 沒有在本變更中改寫或放寬。詳見[發行證明](release-provenance-guard.md)。
-此任務只做本地 commit，不建映像、不 push／merge／deploy。
 
-本次本機測試結果與限制見[驗證紀錄](odoo-20-accounts-verification-20261202.md)。
+截至 2026-12-02，[PR #43](https://github.com/WOOWTECH/Woow_podman__mcp_server/pull/43)
+已合併至 main `991d66209c2301603c0f394917ab48c6e965b62b`，與 PR head
+`0e2879b9c4e8d623a2b881462f06d6d540bd07d4` 的 tree 相同，merged-main 的
+14 個 GitHub checks 全部成功。CI 已建置測試映像並通過 Odoo 20 帳號、
+重啟／session 隔離、低 RAM 保留資料、restore 與 rootless volume rollback 驗證。
+
+尚未在目標主機建置本次正式 merged-main image 或部署／升級服務。
+`build-release-images.sh` 保留上述 clean merged-main gate，只建置本地
+`localhost/…` 映像，不會 push 到遠端 registry。既有 rollout 紀錄僅稱
+「owner's Podman host」，沒有可辨識的主機名稱或連線目標；本次沒有選定或
+操作任何使用者 Podman 主機。
+
+CI 連結、測試數字、歷史本機測試與主機紀錄查核範圍見
+[驗證紀錄](odoo-20-accounts-verification-20261202.md)。
