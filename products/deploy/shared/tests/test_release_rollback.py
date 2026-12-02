@@ -7,6 +7,7 @@ rootless Podman volume; it never names a live product or Quadlet.
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -17,6 +18,7 @@ import subprocess
 import tempfile
 import textwrap
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -30,6 +32,60 @@ def executable(path: Path, body: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(textwrap.dedent(body).lstrip("\n"))
     path.chmod(0o700)
+
+
+class RollbackEnvironmentTests(unittest.TestCase):
+    def test_every_volume_operation_uses_the_same_home_and_cleans_up_before_it_is_removed(self):
+        """Replay the real rollback fixture with a HOME-scoped volume store, without Podman."""
+        for unsigned in (False, True):
+            for memory in ("", "3g"):
+                with self.subTest(unsigned=unsigned, memory=memory), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    executable(root / "bin/podman", """
+                        #!/usr/bin/env python3
+                        import hashlib, json, os, pathlib, shutil, subprocess, sys
+                        args = sys.argv[1:]
+                        registry = pathlib.Path(os.environ['QA_PODMAN_REGISTRY'])
+                        user_home = pathlib.Path(os.environ['HOME'])
+                        assert user_home.is_dir(), 'Podman HOME was removed before volume cleanup'
+                        registry.mkdir(parents=True, exist_ok=True)
+                        with (registry / 'calls.jsonl').open('a') as log:
+                            log.write(json.dumps({'home': str(user_home), 'args': args}) + '\\n')
+                        if args[0] == 'ps':
+                            sys.exit(0)
+                        if args[0] == 'unshare':
+                            sys.exit(subprocess.run(args[1:]).returncode)
+                        assert args[0] == 'volume', args
+                        action = args[1]
+                        name = args[-1] if action == 'inspect' else args[2]
+                        assert name.startswith('qa_release_rollback_'), name
+                        store = registry / hashlib.sha256(str(user_home).encode()).hexdigest()
+                        volume = store / name
+                        if action == 'create':
+                            volume.mkdir(parents=True, exist_ok=True)
+                        elif action == 'exists':
+                            sys.exit(0 if volume.is_dir() else 1)
+                        elif action == 'inspect':
+                            assert volume.is_dir(), 'volume is not in this HOME'
+                            print(volume)
+                        elif action == 'rm':
+                            shutil.rmtree(volume)
+                        elif action == 'export':
+                            subprocess.run(['tar', '-cf', args[args.index('-o') + 1],
+                                            '-C', str(volume), '.'], check=True)
+                        elif action == 'import':
+                            subprocess.run(['tar', '-xf', args[3], '-C', str(volume)], check=True)
+                        else:
+                            raise AssertionError(args)
+                    """)
+                    registry = root / "registry"
+                    with patch.dict(os.environ, PATH=str(root / "bin") + os.pathsep + os.environ["PATH"],
+                                    QA_PODMAN_REGISTRY=str(registry)):
+                        ReleaseRollbackTests().shared_upgrade_rollback(unsigned=unsigned, memory=memory)
+                    calls = [json.loads(line) for line in (registry / "calls.jsonl").read_text().splitlines()]
+                    self.assertEqual(len({call["home"] for call in calls}), 1)
+                    self.assertEqual(calls[-1]["args"][:2], ["volume", "rm"])
+                    self.assertFalse(list(registry.glob("*/qa_release_rollback_*")))
 
 
 @unittest.skipUnless(shutil.which("podman"), "rootless Podman is required")
@@ -50,9 +106,8 @@ class ReleaseRollbackTests(unittest.TestCase):
         product = "qa_release_rollback_" + secrets.token_hex(4)
         app = product + "-mcp-admin"
         volume = app.replace("-", "_") + "_data"
-        created = False
-        try:
-            with tempfile.TemporaryDirectory(prefix="qa-release-rollback-") as directory:
+        with tempfile.TemporaryDirectory(prefix="qa-release-rollback-") as directory:
+            with ExitStack() as cleanup:
                 root = Path(directory)
                 lifecycle = root / "products/deploy/shared/lifecycle.sh"
                 lifecycle_source = (ROOT / "products/deploy/shared/lifecycle.sh").read_text()
@@ -146,14 +201,6 @@ class ReleaseRollbackTests(unittest.TestCase):
                 old_env = b"MCP_ADMIN_BIND=127.0.0.1\nMCP_ADMIN_PORT=18099\nMCP_MEMORY_LIMIT=1g\n"
                 env_file.write_bytes(old_env)
                 env_file.chmod(0o600)
-                command("podman", "volume", "create", volume)
-                created = True
-                mountpoint = Path(command("podman", "volume", "inspect", "--format",
-                                          "{{.Mountpoint}}", volume).stdout.strip())
-                (mountpoint / "payload.txt").write_text("original\n")
-                (mountpoint / "config.json").write_text(json.dumps({
-                    "admin_password": "synthetic-only-password",
-                    "admin_session_generation": "before-restore"}) + "\n")
                 env = dict(os.environ,
                            HOME=str(root / "home"), QA_ENV_FILE=str(env_file), QA_MEMORY=memory,
                            PATH=str(root / "bin") + os.pathsep + os.environ["PATH"],
@@ -165,6 +212,16 @@ class ReleaseRollbackTests(unittest.TestCase):
                            QA_AT_INSTALL=str(root / "at-install"),
                            QA_ARGS_OK=str(root / "args-ok"),
                            QA_UNSIGNED="1" if unsigned else "0")
+                # Rootless storage follows HOME: setup, lifecycle and teardown must
+                # all see the same store. Remove its volume before deleting this HOME.
+                command("podman", "volume", "create", volume, env=env)
+                cleanup.callback(command, "podman", "volume", "rm", volume, env=env)
+                mountpoint = Path(command("podman", "volume", "inspect", "--format",
+                                          "{{.Mountpoint}}", volume, env=env).stdout.strip())
+                (mountpoint / "payload.txt").write_text("original\n")
+                (mountpoint / "config.json").write_text(json.dumps({
+                    "admin_password": "synthetic-only-password",
+                    "admin_session_generation": "before-restore"}) + "\n")
                 release = (["--skip-release-signature"] if unsigned else
                            ["--release-manifest", str(root / "approved.json"),
                             "--source-checkout", str(root / "canonical")])
@@ -191,14 +248,11 @@ class ReleaseRollbackTests(unittest.TestCase):
                 self.assertEqual(env_file.read_bytes(), old_env)
                 self.assertEqual(env_file.stat().st_mode & 0o777, 0o600)
                 restored_mount = Path(command("podman", "volume", "inspect", "--format",
-                                              "{{.Mountpoint}}", volume).stdout.strip())
+                                              "{{.Mountpoint}}", volume, env=env).stdout.strip())
                 self.assertEqual((restored_mount / "payload.txt").read_text(), "original\n")
                 config = json.loads((restored_mount / "config.json").read_text())
                 self.assertNotIn(config["admin_session_generation"], ("before-restore", "mutated"))
                 self.assertEqual(systemd_state.read_text(), "active")
-        finally:
-            if created:
-                command("podman", "volume", "rm", volume)
 
     def test_headscale_upgrade_restores_previous_unit_after_installer_failure(self):
         with tempfile.TemporaryDirectory(prefix="qa-headscale-release-rollback-") as directory:
