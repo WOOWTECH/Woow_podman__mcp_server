@@ -14,7 +14,10 @@ only when someone ports it by hand.
 - `deploy/catalog.json` keeps the fork base in `paas_source_commit`. Release
   images carry it in the `io.woowtech.canonical-source` label, and the shared
   image version keeps the form `paas-48f394d-podman.N`. A release that changes
-  product source raises `N`. Headscale keeps its own `VERSION`.
+  product source raises `N`. A product can override `image_version` in its
+  catalog entry, so an Odoo-only release does not retag the other products.
+  The installer, builder and verifier resolve the same override/fallback.
+  Headscale keeps its own `VERSION`.
 - CI runs `scripts/check-release-wiring.py`, which replaces the vendored-source
   snapshot. It checks the release image bindings, not the source.
 - `scripts/check-all-parity.py` and `scripts/check-headscale-parity.py` compare
@@ -36,6 +39,36 @@ The GitHub mirror of PaaS keeps following Gitea, so it is a convenient source.
 
 ### Changes made here since the fork
 
+- 2026-12-02, Odoo 20 accounts (`paas-48f394d-podman.4` for Odoo only):
+  - Manually ported the profile-limit change from PaaS
+    `WOOWTECH/woow-mcp-server` commit
+    `84b26d34dfbfcef817cd3dc813aae9290e34dc23` (based on `c122c438`).
+    The original working-tree capture was checked against all eight committed
+    source files. Only the 19-extra-profile constant/validation, profile import,
+    log capacity, Odoo policy and associated tests were carried over. The fork
+    base remains `48f394d6fbce3c38a22b75f06e51ec208f230d91`; the Podman baseline
+    for this port is `d3699b275cba2c31056fb2510e754276195f6fa6`.
+  - Ported the subsequent capacity fix from
+    `98c2a1f14f957407e0bb5dc0da97ce3b105b56d7` (`3baf..98c2a1f`), excluding
+    PaaS documentation. LaunchPolicy defaults to the unchanged 256 MiB reserve;
+    Odoo alone reserves 546 MiB for gateway baseline, safety and the minimum
+    amplified request budget. Twenty accounts require 2546 MiB; 1g admits four,
+    2g fifteen and 3g twenty. The default profile retains legacy startup below
+    646 MiB, without the full worst-case request-budget guarantee. The local
+    capacity-refusal message also reports the policy's reserve instead of 256.
+  - Odoo permits the default plus 19 additional profiles. Other product
+    policies retain their limits. The shared gateway formula now yields 1512
+    connections; logs retain up to 22 lazily allocated profile buffers.
+  - Podman-specific delivery: new Odoo installs default to 3g; existing env
+    limits survive upgrades (legacy missing keys use 1g). Explicit upgrade
+    `--memory` changes the limit, with the previous env restored alongside
+    units and data if the install fails. No automatic RAM increase is applied
+    to old installations. Other shared images remain `.3`; Headscale remains
+    `0.1.7-podman.2`.
+  - The 2026-11-17/18 Hermes, k8s, Open Design and setup-hint fixes below are
+    retained. No automatic vendor sync, dependency update or wholesale source
+    replacement was used. See the [Odoo delivery runbook](../docs/odoo-20-accounts.md)
+    for verification and release steps; a source test is not container evidence.
 - 2026-11-18, three fixes found by end-to-end tests of the Podman products
   (shared images `paas-48f394d-podman.3`, Headscale `0.1.7-podman.2`):
   - k8s: Helm needs writable cache, config and data directories, which default

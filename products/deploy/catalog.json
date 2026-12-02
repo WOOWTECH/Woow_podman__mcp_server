@@ -6,7 +6,7 @@
     "emqx": {"package": "woow-emqx-mcp-server", "module": "emqx_mcp_admin.main:app", "default_port": 18501},
     "hermes": {"package": "woow-hermes-mcp-server", "module": "hermes_mcp_admin.main:app", "default_port": 18502},
     "n8n": {"package": "n8n-mcp-admin", "module": "n8n_mcp_admin.main:app", "default_port": 18503},
-    "odoo": {"package": "woow-odoo-mcp-server", "module": "odoo_mcp_admin.main:app", "default_port": 18504},
+    "odoo": {"package": "woow-odoo-mcp-server", "module": "odoo_mcp_admin.main:app", "default_port": 18504, "image_version": "paas-48f394d-podman.4"},
     "litellm": {"package": "woow-litellm-mcp-server", "module": "litellm_mcp_admin.main:app", "default_port": 18505},
     "nextcloud": {"package": "woow-nextcloud-mcp-server", "module": "nextcloud_mcp_admin.main:app", "default_port": 18506},
     "opendesign": {"package": "woow-opendesign-mcp-server", "module": "opendesign_mcp_admin.main:app", "default_port": 18507},

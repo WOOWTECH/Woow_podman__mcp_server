@@ -866,7 +866,7 @@ def test_shared_pool_size_is_pinned_to_the_documented_formula(connections):
     """N3（變異 gp12、gp22）：共用池總上限＝（連線上限＋通知保留名額）×（額外帳號上限＋2），保留名額是 8。
 
     以前只斷言「放得下 6 個帳號」（``>= per_profile × (MAX_EXTRA_PROFILES + 1)``）：算式忘了加保留名額（448）或保留名額改成 9
-    都照樣通過。文件（docs/mcp-gateway-limits.md、CLAUDE.md）寫的是 8 與 504；改這些數字時要連文件一起改。"""
+    都照樣通過。20 帳號版保留名額仍是 8，共用池上限改為 1512；改數字時要連文件一起改。"""
     from mcp_admin_core import gateway_pool
     from mcp_admin_core.profiles import MAX_EXTRA_PROFILES
 
@@ -874,9 +874,9 @@ def test_shared_pool_size_is_pinned_to_the_documented_formula(connections):
     limits = gateway_pool.GatewayLimits(max_connections=connections, max_streams=1)
     assert limits.notification_reserve == gateway_pool.NOTIFICATION_RESERVE
     assert limits.shared_pool_size == (connections + gateway_pool.NOTIFICATION_RESERVE) * (MAX_EXTRA_PROFILES + 2)
-    if connections == 64:  # 預設值：文件寫的 504（MAX_EXTRA_PROFILES 是 5）
-        assert (MAX_EXTRA_PROFILES, limits.shared_pool_size) == (5, 504)
-    assert gateway_pool.GatewayLimits.from_env().shared_pool_size == 504
+    if connections == 64:
+        assert (MAX_EXTRA_PROFILES, limits.shared_pool_size) == (19, 1512)
+    assert gateway_pool.GatewayLimits.from_env().shared_pool_size == 1512
 
 
 async def test_queue_limit_counts_each_lane_on_its_own():

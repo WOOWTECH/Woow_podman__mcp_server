@@ -3,6 +3,8 @@
 revokes tokens, so it must never run against an installed service (manage.sh smoke is read-only).
 
 usage: profile-smoke.py setup    CONTAINER BASE_URL STATE_FILE
+       profile-smoke.py restarted CONTAINER BASE_URL STATE_FILE
+       profile-smoke.py low-memory CONTAINER BASE_URL STATE_FILE  (20-account Odoo at 1g)
        profile-smoke.py restored CONTAINER BASE_URL STATE_FILE   (SMOKE_ADMIN_PASSWORD in env)
        profile-smoke.py capacity CONTAINER BASE_URL
 """
@@ -92,33 +94,101 @@ def setup(client: Client, state_file: str) -> None:
     status, _, body = client.request("/api/profiles")
     assert status == 200 and json.loads(body)["profiles"][0]["id"] == "default", ("profiles", status)
 
-    status, _, body = client.request("/api/profiles", {"label": LABEL}, method="POST")
-    assert status == 201, ("create profile", status, body[:200])
-    profile_id = json.loads(body)["id"]
-    assert len(profile_id) == 24 and all(c in "0123456789abcdef" for c in profile_id)
-    profile_token = client.config(f"profiles/{profile_id}/config.json")["mcp_auth_token"]
-    assert profile_token and profile_token != default_token, "second profile did not get its own token"
+    count = int(os.environ.get("SMOKE_PROFILE_COUNT", "2"))
+    entries = [{"id": "default", "token": default_token}]
+    for number in range(1, count):
+        status, _, body = client.request("/api/profiles", {"label": f"Smoke account {number}"}, method="POST")
+        assert status == 201, ("create profile", number, status)
+        profile_id = json.loads(body)["id"]
+        assert len(profile_id) == 24 and all(c in "0123456789abcdef" for c in profile_id)
+        token = client.config(f"profiles/{profile_id}/config.json")["mcp_auth_token"]
+        assert token and token not in {entry["token"] for entry in entries}, "profile token is not unique"
+        entries.append({"id": profile_id, "token": token})
+    status, _, body = client.request("/api/profiles")
+    rows = json.loads(body)["profiles"]
+    assert status == 200 and len(rows) == count and len({row["port"] for row in rows}) == count
+    if count == 20:
+        status, _, body = client.request("/api/profiles", {"label": "Rejected account 21"}, method="POST")
+        assert status == 409 and json.loads(body)["detail"]["code"] == "profile_limit_reached"
+    profile_id, profile_token = entries[1]["id"], entries[1]["token"]
 
     default_status, default_session = client.initialize(default_token)
     assert default_status == 200, ("default initialize", default_status)
-    assert client.initialize(profile_token)[0] == 200, "second profile initialize failed"
+    for entry in entries[1:]:
+        assert client.initialize(entry["token"])[0] == 200, "profile initialize failed"
     if default_session and not default_session.startswith("woow-mcp-setup-"):
         # A live session of the default profile must not reach the second profile's child.
         status = client.request(f"/private_{profile_token}/mcp", TOOLS_LIST,
                                 headers={"Mcp-Session-Id": default_session,
                                          "MCP-Protocol-Version": "2025-03-26"})[0]
         assert status == 404, ("cross-profile session", status)
+    if count == 20:
+        session_matrix(client, entries)
 
     client.token_write("revoke", profile_id)
     assert client.initialize(profile_token, wait=1)[0] == 403, "revoked profile token still works"
     assert client.initialize(default_token)[0] == 200, "revoking one profile affected the default"
     profile_token = client.token_write("rotate", profile_id)["token"]
     assert client.initialize(profile_token)[0] == 200, "rotated profile token does not work"
-
+    entries[1]["token"] = profile_token
+    configs = {entry["id"]: client.config(config_path(entry["id"])) for entry in entries}
+    # State contains synthetic credentials for this disposable volume only.
     with open(state_file, "w", encoding="utf-8") as stream:
-        json.dump({"default_token": default_token, "profile_id": profile_id,
-                   "profile_token": profile_token}, stream)
-    print(f"{client.container}: second profile isolation, revoke and rotate passed")
+        os.fchmod(stream.fileno(), 0o600)
+        json.dump({"entries": entries, "configs": configs}, stream)
+    print(f"{client.container}: {count} profiles, isolation, revoke and rotate passed")
+
+
+def config_path(profile_id: str) -> str:
+    return "config.json" if profile_id == "default" else f"profiles/{profile_id}/config.json"
+
+
+def session_matrix(client: Client, entries: list[dict]) -> None:
+    """Odoo must have real, distinct child sessions and refuse all 20 × 19 crossings."""
+    sessions = []
+    for entry in entries:
+        status, session = client.initialize(entry["token"])
+        assert status == 200 and session and not session.startswith("woow-mcp-setup-"), "real MCP session required"
+        sessions.append(session)
+    assert len(set(sessions)) == len(entries), "MCP sessions must be distinct per account"
+    checked = 0
+    for owner, session in enumerate(sessions):
+        for target, entry in enumerate(entries):
+            if owner == target:
+                continue
+            status = client.request(f"/private_{entry['token']}/mcp", TOOLS_LIST,
+                                    headers={"Mcp-Session-Id": session,
+                                             "MCP-Protocol-Version": "2025-03-26"})[0]
+            assert status == 404, ("cross-profile session", owner, target, status)
+            checked += 1
+    assert checked == 380
+    print(f"{client.container}: all 380 cross-profile sessions refused")
+
+
+def restarted(client: Client, state_file: str, *, low_memory: bool = False) -> None:
+    with open(state_file, encoding="utf-8") as stream:
+        old = json.load(stream)
+    client.login(client.config()["admin_password"])
+    status, _, body = client.request("/api/profiles")
+    assert status == 200
+    rows = json.loads(body)["profiles"]
+    assert {row["id"] for row in rows} == set(old["configs"]), "restart lost a profile"
+    disabled = [row for row in rows if row["disabled_reason"]]
+    if low_memory:
+        assert len(rows) == 20 and len(disabled) == 16, "1g must keep 20 profiles with 4 admitted"
+        assert all(row["disabled_reason"] == "memory_capacity" for row in disabled)
+        assert max(row["required_memory_mib"] for row in disabled) == 2546
+    else:
+        assert not disabled, "profiles did not recover at the original memory limit"
+    disabled_ids = {row["id"] for row in disabled}
+    for entry in old["entries"]:
+        pid = entry["id"]
+        assert client.config(config_path(pid)) == old["configs"][pid], "restart changed persisted config"
+        if pid not in disabled_ids:
+            assert client.initialize(entry["token"])[0] == 200, "restart invalidated a live MCP token"
+    if len(rows) == 20 and not low_memory:
+        session_matrix(client, old["entries"])
+    print(f"{client.container}: restart kept all configs/tokens; {len(disabled)} disabled by memory")
 
 
 def restored(client: Client, state_file: str) -> None:
@@ -128,14 +198,21 @@ def restored(client: Client, state_file: str) -> None:
     root = client.config()
     assert root["admin_password"] == password, "restored GUI password is not the installed secret"
     assert root.get("mcp_auth_revoked") is True and not root.get("mcp_auth_token"), "default token not revoked"
-    profile = client.config(f"profiles/{old['profile_id']}/config.json")
-    assert profile.get("mcp_auth_revoked") is True and not profile.get("mcp_auth_token"), "profile token not revoked"
-    for token in (old["default_token"], old["profile_token"]):
-        assert client.initialize(token, wait=1)[0] == 403, "a token from the backup still works"
+    assert root["profile_index"] == old["configs"]["default"]["profile_index"]
+    for entry in old["entries"]:
+        pid = entry["id"]
+        config = client.config(config_path(pid))
+        assert config.get("mcp_auth_revoked") is True and not config.get("mcp_auth_token"), "profile token not revoked"
+        if len(old["entries"]) == 20:
+            # Odoo keeps these fields. Other products may intentionally rotate child
+            # bearer credentials during restore (n8n's mcp_server.env.AUTH_TOKEN).
+            for field in ("connection", "mcp_server", "tools"):
+                assert config.get(field) == old["configs"][pid].get(field), "restore lost profile settings"
+        assert client.initialize(entry["token"], wait=1)[0] == 403, "a token from the backup still works"
     client.login(password)
     status, _, body = client.request("/api/profiles")
-    assert status == 200 and old["profile_id"] in {p["id"] for p in json.loads(body)["profiles"]}
-    for profile_id in ("default", old["profile_id"]):
+    assert status == 200 and set(old["configs"]) == {p["id"] for p in json.loads(body)["profiles"]}
+    for profile_id in old["configs"]:
         status, _, body = client.request("/api/tokens", profile=profile_id)
         assert status == 200 and json.loads(body)["state"] == "revoked", ("token state", profile_id, status)
     fresh = client.token_write("rotate", "default")["token"]
@@ -152,13 +229,15 @@ def capacity(client: Client) -> None:
 
 
 def main(argv: list[str]) -> None:
-    if len(argv) < 3 or argv[0] not in ("setup", "restored", "capacity"):
+    if len(argv) < 3 or argv[0] not in ("setup", "restored", "capacity", "restarted", "low-memory"):
         raise SystemExit(__doc__)
     client = Client(argv[1], argv[2])
     if argv[0] == "capacity":
         capacity(client)
     elif argv[0] == "setup":
         setup(client, argv[3])
+    elif argv[0] in ("restarted", "low-memory"):
+        restarted(client, argv[3], low_memory=argv[0] == "low-memory")
     else:
         restored(client, argv[3])
 

@@ -31,6 +31,9 @@ products/deploy/manage.sh emqx upgrade \
 完整步驟見[發行證明與信任限制](docs/release-provenance-guard.md)。上方路徑是佔位範例。
 產品安裝程式會拒絕 `--rebuild`，只接受事先建置及審查的映像。
 
+Odoo 20 帳號使用獨立 `.4` 映像版號，全新安裝預設 3g；既有升級未傳 `--memory`
+就保留原記憶體上限。詳見 [Odoo 交付與驗證](docs/odoo-20-accounts.md)。
+
 Headscale 的專用安裝方式見[產品說明](products/deploy/headscale/README.md)，包括 GUI
 預設網址 `http://127.0.0.1:18081/`、首次登入、Origin、Headscale API 連線和備份。
 

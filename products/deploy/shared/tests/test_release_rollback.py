@@ -40,7 +40,13 @@ class ReleaseRollbackTests(unittest.TestCase):
     def test_unsigned_shared_upgrade_passes_the_choice_on_and_still_rolls_back(self):
         self.shared_upgrade_rollback(unsigned=True)
 
-    def shared_upgrade_rollback(self, unsigned: bool) -> None:
+    def test_explicit_memory_upgrade_restores_the_previous_env_and_limit(self):
+        self.shared_upgrade_rollback(unsigned=False, memory="3g")
+
+    def test_unsigned_explicit_memory_upgrade_restores_the_previous_env_and_limit(self):
+        self.shared_upgrade_rollback(unsigned=True, memory="3g")
+
+    def shared_upgrade_rollback(self, unsigned: bool, memory: str = "") -> None:
         product = "qa_release_rollback_" + secrets.token_hex(4)
         app = product + "-mcp-admin"
         volume = app.replace("-", "_") + "_data"
@@ -56,6 +62,8 @@ class ReleaseRollbackTests(unittest.TestCase):
                     "${1:-$QA_BACKUP_ROOT}"))
                 shutil.copy2(ROOT / "products/deploy/shared/rotate-restored-auth.py",
                              lifecycle.parent / "rotate-restored-auth.py")
+                shutil.copy2(ROOT / "products/deploy/shared/validate_env.py",
+                             lifecycle.parent / "validate_env.py")
                 library = root / "scripts/lib/quadlet-lib.sh"
                 library.parent.mkdir(parents=True)
                 shutil.copy2(ROOT / "scripts/lib/quadlet-lib.sh", library)
@@ -63,6 +71,7 @@ class ReleaseRollbackTests(unittest.TestCase):
                     stream.write("\nql_require_rootless() { :; }\n"
                                  "ql_require_user_systemd() { :; }\n"
                                  "ql_lock() { :; }\n"
+                                 "ql_wait_http() { :; }\n"
                                  "ql_wait_container_healthy() { :; }\n")
                 executable(root / "products/deploy/release-gate.sh", """
                     #!/usr/bin/env bash
@@ -90,10 +99,18 @@ class ReleaseRollbackTests(unittest.TestCase):
                     [[ $1 == "$QA_PRODUCT" ]]
                     if [[ $2 == smoke ]]; then exit 0; fi
                     cat "$QA_SYSTEMD_STATE" > "$QA_AT_INSTALL"
+                    [[ $2 == install ]]
+                    shift 2
                     if [[ $QA_UNSIGNED == 1 ]]; then
-                      [[ $2 == install && $3 == --skip-release-signature && $# == 3 ]]
+                      [[ $1 == --skip-release-signature ]]; shift
                     else
-                      [[ $2 == install && $3 == --release-manifest && $5 == --source-checkout ]]
+                      [[ $1 == --release-manifest && $3 == --source-checkout ]]; shift 4
+                    fi
+                    if [[ -n $QA_MEMORY ]]; then
+                      [[ $# == 2 && $1 == --memory && $2 == "$QA_MEMORY" ]]
+                      printf 'MCP_MEMORY_LIMIT=%s\n' "$QA_MEMORY" > "$QA_ENV_FILE"
+                    else
+                      [[ $# == 0 ]]
                     fi
                     touch "$QA_ARGS_OK"
                     printf 'Image=synthetic-new\n' > "$QA_OLD_UNIT"
@@ -124,6 +141,11 @@ class ReleaseRollbackTests(unittest.TestCase):
                 """)
                 systemd_state = root / "systemd-state"
                 systemd_state.write_text("active")
+                env_file = root / "home/.config" / app / f"{app}.env"
+                env_file.parent.mkdir(parents=True)
+                old_env = b"MCP_ADMIN_BIND=127.0.0.1\nMCP_ADMIN_PORT=18099\nMCP_MEMORY_LIMIT=1g\n"
+                env_file.write_bytes(old_env)
+                env_file.chmod(0o600)
                 command("podman", "volume", "create", volume)
                 created = True
                 mountpoint = Path(command("podman", "volume", "inspect", "--format",
@@ -133,6 +155,7 @@ class ReleaseRollbackTests(unittest.TestCase):
                     "admin_password": "synthetic-only-password",
                     "admin_session_generation": "before-restore"}) + "\n")
                 env = dict(os.environ,
+                           HOME=str(root / "home"), QA_ENV_FILE=str(env_file), QA_MEMORY=memory,
                            PATH=str(root / "bin") + os.pathsep + os.environ["PATH"],
                            QL_STATE_ROOT=str(root / "state"), QA_PRODUCT=product,
                            QA_BACKUP_ROOT=str(root / "backups" / app),
@@ -145,6 +168,8 @@ class ReleaseRollbackTests(unittest.TestCase):
                 release = (["--skip-release-signature"] if unsigned else
                            ["--release-manifest", str(root / "approved.json"),
                             "--source-checkout", str(root / "canonical")])
+                if memory:
+                    release += ["--memory", memory]
                 outcome = subprocess.run(
                     ["bash", str(lifecycle), product, "upgrade", *release],
                     env=env, text=True, capture_output=True, timeout=100,
@@ -163,6 +188,8 @@ class ReleaseRollbackTests(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(old_unit.read_bytes()).hexdigest(), old_sha)
                 self.assertFalse(new_unit.exists())
                 self.assertEqual((state / "manifest").read_text(), original_manifest)
+                self.assertEqual(env_file.read_bytes(), old_env)
+                self.assertEqual(env_file.stat().st_mode & 0o777, 0o600)
                 restored_mount = Path(command("podman", "volume", "inspect", "--format",
                                               "{{.Mountpoint}}", volume).stdout.strip())
                 self.assertEqual((restored_mount / "payload.txt").read_text(), "original\n")

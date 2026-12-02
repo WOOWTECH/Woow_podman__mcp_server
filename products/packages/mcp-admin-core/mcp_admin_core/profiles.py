@@ -33,18 +33,18 @@ from starlette.responses import JSONResponse
 from . import child_identity
 from .config.store import ConfigStore, ConfigUnavailable, _active_store, fresh_config, get_default_config_store
 from .configuration import OperationRefused
-from .launch_policy import LaunchPolicy, coerce_port, get_launch_policy
+from .launch_policy import (DEFAULT_PROFILE_MEMORY_RESERVE_MIB, MAX_EXTRA_PROFILES,
+                            LaunchPolicy, coerce_port, get_launch_policy)
 from .log_redaction import PathTokenRedactionFilter
 from .owner_defaults import _StdoutHandler
 from .process import McpProcessManager, _active_process, get_default_process_manager
 
 DEFAULT_PROFILE = "default"
 PROFILE_HEADER = "X-MCP-Profile"
-# Six Odoo children measured about 513 MiB RSS. Keep enough room under the
-# current 1 GiB PaaS pod limit for the admin process and product variation.
-MAX_EXTRA_PROFILES = 5
+# The index ceiling is shared with LaunchPolicy. Runtime admission additionally
+# checks the product's child memory allowance against the container limit.
 FIRST_PROFILE_PORT = 18000
-PROFILE_MEMORY_RESERVE_MIB = 256
+PROFILE_MEMORY_RESERVE_MIB = DEFAULT_PROFILE_MEMORY_RESERVE_MIB
 #: The same "token on more than one profile" warning is written at most once per this many seconds per profile set
 #: (every request with that URL hits it).
 AMBIGUOUS_TOKEN_LOG_SECONDS = 60.0
@@ -160,6 +160,7 @@ class ProfileCapacity:
     memory_limit_mib: int | None = None
     child_memory_mib: int | None = None
     memory_extra_limit: int | None = None
+    memory_reserve_mib: int = PROFILE_MEMORY_RESERVE_MIB
 
     @property
     def limit(self) -> int:
@@ -171,7 +172,7 @@ class ProfileCapacity:
         """Smallest memory limit that runs the default profile plus *extras* additional profiles."""
         if self.child_memory_mib is None:
             return None
-        return PROFILE_MEMORY_RESERVE_MIB + (extras + 1) * self.child_memory_mib
+        return self.memory_reserve_mib + (extras + 1) * self.child_memory_mib
 
     def disabled_reason(self, position: int) -> str | None:
         """Why the additional profile at 0-based index *position* is not started, or None (index order decides)."""
@@ -183,7 +184,7 @@ class ProfileCapacity:
 
     def memory_detail(self) -> str:
         return (f"this service's memory limit ({self.memory_limit_mib} MiB) runs {self.memory_extra_limit} additional "
-                f"profile(s) at {self.child_memory_mib} MiB per child plus {PROFILE_MEMORY_RESERVE_MIB} MiB reserve")
+                f"profile(s) at {self.child_memory_mib} MiB per child plus {self.memory_reserve_mib} MiB reserve")
 
 
 def current_profile_capacity(memory_limit_mib: int | None = ..., policy: "LaunchPolicy | None" = ...) -> ProfileCapacity:
@@ -199,9 +200,11 @@ def current_profile_capacity(memory_limit_mib: int | None = ..., policy: "Launch
     policy_limit = min(MAX_EXTRA_PROFILES, policy.max_extra_profiles)
     ceiling = _memory_limit_mib() if memory_limit_mib is ... else memory_limit_mib
     if ceiling is None:
-        return ProfileCapacity(policy_limit, child_memory_mib=policy.profile_child_memory_mib)
-    children = max(1, (ceiling - PROFILE_MEMORY_RESERVE_MIB) // policy.profile_child_memory_mib)
-    return ProfileCapacity(policy_limit, ceiling, policy.profile_child_memory_mib, max(0, children - 1))
+        return ProfileCapacity(policy_limit, child_memory_mib=policy.profile_child_memory_mib,
+                               memory_reserve_mib=policy.profile_memory_reserve_mib)
+    children = max(1, (ceiling - policy.profile_memory_reserve_mib) // policy.profile_child_memory_mib)
+    return ProfileCapacity(policy_limit, ceiling, policy.profile_child_memory_mib, max(0, children - 1),
+                           policy.profile_memory_reserve_mib)
 
 
 class ProfileRegistry:
@@ -370,7 +373,7 @@ class ProfileRegistry:
                     "message": (f"Not enough memory for another profile: {capacity.memory_detail()}; adding one needs a "
                                 f"memory limit of at least {needed} MiB. 記憶體不足，無法再新增帳號：此服務的記憶體上限 "
                                 f"{capacity.memory_limit_mib} MiB 只夠 {capacity.memory_extra_limit} 個額外帳號（每個子程式 "
-                                f"{capacity.child_memory_mib} MiB，另保留 {PROFILE_MEMORY_RESERVE_MIB} MiB）；要再新增一個，"
+                                f"{capacity.child_memory_mib} MiB，另保留 {capacity.memory_reserve_mib} MiB）；要再新增一個，"
                                 f"記憶體上限至少要 {needed} MiB。")})
             if label.casefold() in {"default", *(v["label"].casefold() for v in index.values())}:
                 raise HTTPException(409, "Profile label already exists")

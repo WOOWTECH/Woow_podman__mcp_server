@@ -15,7 +15,7 @@ page.
 - 紀錄歸屬寫入當下的帳號（``profiles.current_profile_id()``；MCP 請求依 URL token、管理 API 依 ``X-MCP-Profile``、
   子行程的輸出與生命週期依啟動它的帳號），只進那個帳號的緩衝區，一個帳號的流量淘汰不到別的帳號的紀錄。
 - 每個帳號最多 :data:`PROFILE_LOG_LINES` 筆、訊息合計最多 :data:`PROFILE_LOG_MESSAGE_BYTES`，先到先淘汰最舊的；
-  最多同時保留 :data:`MAX_LOG_PROFILES` 個帳號的緩衝區（帳號上限 6 個，多留給剛刪除的帳號），所以總記憶體有上限
+  最多同時保留 :data:`MAX_LOG_PROFILES` 個帳號的緩衝區（帳號上限 20 個，多留給剛刪除的帳號），所以總記憶體有上限
   （:data:`MAX_LOG_MEMORY_BYTES`）。
 - 每筆 log record 只存一次：子行程的每行輸出原本被 process logger 與父 logger 的 handler 各存一份。
 - uvicorn access log 不存：它在請求的 profile context 結束後才記，歸屬不到帳號，本來就沒有任何 Logs 頁看得到；
@@ -60,12 +60,12 @@ PROFILE_LOG_LINES = 5000
 #: 每個帳號的訊息字串合計最多佔多少記憶體（``sys.getsizeof``）。一般一行 60～150 字，5,000 筆不到 1 MiB，通常是筆數先到；
 #: 一直寫很長的行（大段 traceback、子行程印的長 JSON）時由這個上限先淘汰最舊的。單一行比上限還大時仍保留那一行。
 PROFILE_LOG_MESSAGE_BYTES = 2 * 1024 * 1024
-#: 同時保留緩衝區的帳號數：預設＋最多 5 個額外帳號（``profiles.MAX_EXTRA_PROFILES``）＋2 個剛刪除的帳號。
+#: 同時保留緩衝區的帳號數：預設＋核心額外帳號上限＋2 個剛刪除的帳號；有紀錄時才配置。
 #: 超過時先淘汰已經不存在的帳號；預設帳號的緩衝區不淘汰。
-MAX_LOG_PROFILES = 8
+MAX_LOG_PROFILES = 1 + profiles.MAX_EXTRA_PROFILES + 2
 #: 一筆紀錄不含訊息字串的記憶體估計上限（dict、時間字串、序號、deque 位置；CPython 3.12 實測約 310 bytes）。
 LOG_ENTRY_OVERHEAD_BYTES = 512
-#: Logs 頁緩衝區的總記憶體上限（估計，約 35.5 MiB）：每個緩衝區最多「筆數 × 每筆固定開銷＋訊息上限」，最多這麼多個緩衝區。
+#: Logs 頁緩衝區的總記憶體上限（估計，22 個約 97.7 MiB）：每個緩衝區最多「筆數 × 每筆固定開銷＋訊息上限」。
 #: CPython 3.12 實測：兩個上限都寫滿的 8 個緩衝區約 27 MiB；一般長度（約 70 字）6 個帳號都寫滿約 12 MiB，只有預設帳號約 2 MiB。
 MAX_LOG_MEMORY_BYTES = MAX_LOG_PROFILES * (PROFILE_LOG_LINES * LOG_ENTRY_OVERHEAD_BYTES + PROFILE_LOG_MESSAGE_BYTES)
 STREAM_TAIL_LINES = 100  # initial lines to send on SSE connect
@@ -123,7 +123,7 @@ class _ProfileLogBuffers:
     def _make_room(self) -> None:
         """緩衝區個數到上限時淘汰一個：已經不存在的帳號先（其中最久沒寫的先）；不知道哪些帳號存在時淘汰最久沒寫的。
 
-        預設帳號不淘汰。帳號上限 6 個、這裡最多 :data:`MAX_LOG_PROFILES` 個，知道哪些帳號存在時一定淘汰得到已刪除的帳號，
+        預設帳號不淘汰。這裡比核心帳號上限多保留兩個，知道哪些帳號存在時一定淘汰得到已刪除的帳號，
         還存在但很久沒寫紀錄的安靜帳號不會因為管理員反覆建立、刪除帳號而被清掉。
         """
         if len(self._buffers) < self.max_profiles:

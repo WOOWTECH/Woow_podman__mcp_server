@@ -16,14 +16,16 @@ for product in $(python3 "$DEPLOY/shared/catalog.py" list | awk '$1 != "headscal
   # The installer renders the signed manifest's immutable image ID, not its tag.
   image=sha256:$(printf 'a%.0s' {1..64})
   volume=${app//-/_}_data
+  memory=1g
+  [[ $product != odoo ]] || memory=3g
   mkdir -p "$work/src" "$work/out"
   for ext in container volume network; do
     cp -- "$DEPLOY/shared/quadlet/product.$ext" "$work/src/$app.$ext"
   done
   ql_render "$work/src" "$envfile" "$DEPLOY/shared/quadlet/render-vars" "$work/out" \
     "PRODUCT=$product" "APP=$app" "IMAGE=$image" "VOLUME=$volume" "ENV_FILE=$envfile" \
-    "MCP_MEMORY_LIMIT=1g"
-  grep -qx 'PodmanArgs=--memory=1g' "$work/out/$app.container"
+    "MCP_MEMORY_LIMIT=$memory"
+  grep -qx "PodmanArgs=--memory=$memory" "$work/out/$app.container"
   grep -qx 'RestartPreventExitStatus=3' "$work/out/$app.container"
   ql_lint_policy "$work/out"
   ql_dryrun "$work/out" --verify

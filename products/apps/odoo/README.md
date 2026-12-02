@@ -4,6 +4,11 @@
 
 <h1 align="center">Woow Odoo MCP Server</h1>
 
+This Podman fork supports 20 accounts (default plus 19 additional profiles).
+New Quadlet installs default to 3g; upgrades preserve the existing memory
+limit unless `--memory` is supplied. Use the [Podman delivery runbook](../../../docs/odoo-20-accounts.md)
+for the `.4` image release, capacity, rollback and verification steps.
+
 <p align="center">
   <strong>Production-Ready Admin Bundle for Odoo MCP Server</strong><br/>
   Web GUI + MCP Reverse Proxy + Process Manager — all in one container

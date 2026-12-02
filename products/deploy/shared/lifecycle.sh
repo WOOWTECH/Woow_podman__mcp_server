@@ -124,12 +124,13 @@ case $ACTION in
     restore "$1" revoke "${@:2}"
     ;;
   upgrade)
-    release_manifest='' source_checkout='' unsigned=0
+    release_manifest='' source_checkout='' unsigned=0 memory=''
     while (($#)); do
       case $1 in
         --release-manifest) release_manifest=${2:?--release-manifest needs a file}; shift ;;
         --source-checkout) source_checkout=${2:?--source-checkout needs a directory}; shift ;;
         --skip-release-signature) unsigned=1 ;;
+        --memory) memory=${2:?--memory needs a size such as 3g}; shift ;;
         *) ql_die "unknown upgrade option $1" ;;
       esac
       shift
@@ -140,12 +141,22 @@ case $ACTION in
     else
       install_args=(--release-manifest "$release_manifest" --source-checkout "$source_checkout")
     fi
+    if [[ -n $memory ]]; then
+      # Refuse bad input before any backup, stop or persistent upgrade state.
+      python3 "$DEPLOY/shared/validate_env.py" --runtime "MCP_MEMORY_LIMIT=$memory" \
+        || ql_die "invalid upgrade memory limit"
+      install_args+=(--memory "$memory")
+    fi
     mcp_release_gate "$APP" "$PRODUCT" "$release_manifest" "$source_checkout"
     ql_require_user_systemd
     [[ -s $STATE/manifest ]] || ql_die "$APP is not installed"
-    snapshot=$STATE/rollback/$(date +%Y%m%d-%H%M%S)
-    (umask 077 && mkdir -p -- "$snapshot/files")
+    (umask 077 && mkdir -p -- "$STATE/rollback")
+    snapshot=$(mktemp -d "$STATE/rollback/$(date +%Y%m%d-%H%M%S)-XXXXXX")
+    (umask 077 && mkdir -- "$snapshot/files")
     cp -p -- "$STATE/manifest" "$snapshot/manifest"
+    # The env file is not part of the Quadlet manifest. Snapshot it separately:
+    # a failed install may have changed memory even when no unit was replaced.
+    if [[ -f $ENV_FILE ]]; then install -m 600 -- "$ENV_FILE" "$snapshot/previous.env"; fi
     while read -r _ path; do
       [[ -f $path ]] || continue
       mkdir -p -- "$snapshot/files${path%/*}"
@@ -158,7 +169,7 @@ case $ACTION in
       systemctl --user stop "$UNIT" || ql_die "could not stop $UNIT for the upgrade; nothing was changed"
     fi
     if ! "$DEPLOY/manage.sh" "$PRODUCT" install "${install_args[@]}"; then
-      ql_warn "upgrade failed; restoring previous units and volume"
+      ql_warn "upgrade failed; restoring previous environment, units and volume"
       if [[ -f $STATE/manifest ]]; then
         while read -r _ path; do
           grep -qF -- "  $path" "$snapshot/manifest" || rm -f -- "$path"
@@ -170,6 +181,11 @@ case $ACTION in
         cp -p -- "$path" "$rel"
       done < <(find "$snapshot/files" -type f -print0)
       cp -p -- "$snapshot/manifest" "$STATE/manifest"
+      if [[ -f $snapshot/previous.env ]]; then
+        install -m 600 -- "$snapshot/previous.env" "$ENV_FILE"
+      else
+        rm -f -- "$ENV_FILE"
+      fi
       rm -f -- "$STATE/pending-restart"
       systemctl --user daemon-reload || ql_die "rollback reload failed"
       restore "$backup_dir" as-is --yes || ql_die "rollback restore failed; backup remains $backup_dir"

@@ -89,7 +89,11 @@ case $ACTION in
     ql_preflight 4.9
     WORK=$(mktemp -d "${TMPDIR:-/tmp}/$APP-install.XXXXXX")
     ql_cleanup work rm -rf "$WORK"
-    printf 'MCP_ADMIN_BIND=127.0.0.1\nMCP_ADMIN_PORT=%s\nMCP_BACKEND_NETWORK=\nWEBHOOK_SECURITY_MODE=strict\nMCP_MEMORY_LIMIT=1g\n' "$DEFAULT_PORT" >"$WORK/example.env"
+    # Only a new Odoo installation opts in to the 20-account memory allowance.
+    # Existing env files (including legacy ones without a memory key) retain their limit.
+    default_memory=1g
+    [[ $PRODUCT != odoo ]] || default_memory=3g
+    printf 'MCP_ADMIN_BIND=127.0.0.1\nMCP_ADMIN_PORT=%s\nMCP_BACKEND_NETWORK=\nWEBHOOK_SECURITY_MODE=strict\nMCP_MEMORY_LIMIT=%s\n' "$DEFAULT_PORT" "$default_memory" >"$WORK/example.env"
     envsrc=$WORK/$APP.env
     if [[ -f $ENV_FILE ]]; then cp -- "$ENV_FILE" "$envsrc"; else cp -- "$WORK/example.env" "$envsrc"; fi
     chmod 600 "$envsrc"

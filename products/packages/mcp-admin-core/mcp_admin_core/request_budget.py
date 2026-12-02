@@ -35,6 +35,7 @@ token 換掉、例外、取消）在 proxy 回應時就還回去。
 from __future__ import annotations
 
 import logging
+import math
 import os
 from dataclasses import dataclass
 
@@ -93,6 +94,11 @@ FALLBACK_TOTAL_BYTES = 32 * MIB
 PER_PROFILE_FRACTION = 0.5
 #: 沒有 LaunchPolicy（只有測試與自行組裝）時，每個子行程的記憶體估計（同 ``LaunchPolicy.profile_child_memory_mib`` 的預設值）。
 DEFAULT_CHILD_MEMORY_MIB = 160
+
+
+def minimum_gateway_memory_mib() -> int:
+    """Reserve the baseline, safety margin and one minimum-sized request at its worst amplification."""
+    return GATEWAY_BASELINE_MIB + SAFETY_MARGIN_MIB + math.ceil(MIN_BUDGET_BYTES / MIB * AMPLIFICATION)
 
 
 def default_total_bytes(memory_limit_mib: int | None, *, accounts: int = 1, child_memory_mib: int = DEFAULT_CHILD_MEMORY_MIB) -> int:
