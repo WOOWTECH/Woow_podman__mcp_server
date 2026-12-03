@@ -133,8 +133,15 @@ def rewrite_disabled_calls(data: Any, disabled: frozenset[str]) -> bytes:
     return json.dumps(data, ensure_ascii=False).encode()
 
 
-def filter_tools_result(data: Any, disabled: frozenset[str]) -> bool:
-    """就地移除 ``result.tools`` 中被停用的工具；有改動回 True。"""
+def filter_tools_result(data: Any, disabled: frozenset[str], *,
+                        filter_annotations: Callable[[dict], bool] | None = None,
+                        annotation_ids: tuple[Any, ...] | None = None) -> bool:
+    """Remove disabled tools and apply an optional outward annotation filter.
+
+    ``annotation_ids`` restricts that filter to tools/list replies in mixed
+    batches; legacy GET streams identify listings by their result.tools shape.
+    Return True only when the document changes.
+    """
     changed = False
     for m in messages(data):
         result = m.get("result")
@@ -147,12 +154,19 @@ def filter_tools_result(data: Any, disabled: frozenset[str]) -> bool:
         if len(kept) != len(tools):
             result["tools"] = kept
             changed = True
+        if filter_annotations is not None and (annotation_ids is None or m.get("id") in annotation_ids):
+            for tool in kept:
+                if isinstance(tool, dict):
+                    changed = filter_annotations(tool) or changed
     return changed
 
 
-def filter_json_body(body: bytes, disabled: frozenset[str]) -> bytes:
+def filter_json_body(body: bytes, disabled: frozenset[str], *,
+                     filter_annotations: Callable[[dict], bool] | None = None,
+                     annotation_ids: tuple[Any, ...] | None = None) -> bytes:
     data = parse_jsonrpc(body)
-    if data is None or not filter_tools_result(data, disabled):
+    if data is None or not filter_tools_result(data, disabled, filter_annotations=filter_annotations,
+                                              annotation_ids=annotation_ids):
         return body
     return json.dumps(data, ensure_ascii=False).encode()
 
@@ -171,9 +185,13 @@ class SseToolsFilter:
         get_disabled: Callable[[], Awaitable[frozenset[str]]],
         *,
         endpoint_prefix: str | None = None,
+        filter_annotations: Callable[[dict], bool] | None = None,
+        annotation_ids: tuple[Any, ...] | None = None,
     ) -> None:
         self._get_disabled = get_disabled
         self._endpoint_prefix = endpoint_prefix
+        self._filter_annotations = filter_annotations
+        self._annotation_ids = annotation_ids
         self._buf = b""
 
     async def feed(self, chunk: bytes) -> bytes:
@@ -223,7 +241,10 @@ class SseToolsFilter:
         if data is None:
             return event
         disabled = await self._get_disabled()
-        if not disabled or not filter_tools_result(data, disabled):
+        if not disabled and self._filter_annotations is None:
+            return event
+        if not filter_tools_result(data, disabled, filter_annotations=self._filter_annotations,
+                                   annotation_ids=self._annotation_ids):
             return event
         new_data = b"data: " + json.dumps(data, ensure_ascii=False).encode()
         rebuilt: list[bytes] = []

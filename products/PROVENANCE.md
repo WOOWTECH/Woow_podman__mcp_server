@@ -39,6 +39,22 @@ The GitHub mirror of PaaS keeps following Gitea, so it is a convenient source.
 
 ### Changes made here since the fork
 
+- 2026-12-03, Odoo outward tool annotations (`paas-48f394d-podman.5` for Odoo only):
+  - Ported `CAUTIOUS_HINTS` and its known-hint retention rule from HA
+    `WOOWTECH/Woow_ha_mcp_addons` commit
+    `378b1ade43abc336128ca7ef7e83318b64bfac97`,
+    `packages/mcp-admin-core/mcp_admin_core/policy.py::listed_tool`.
+    HA `surface.WRITE["odoo"]` classifies the five affected tools as writes:
+    `submit_async_task`, `cancel_async_task`, `index_knowledge`,
+    `preview_write`, and `validate_write`.
+  - The Odoo registry opts into a gateway JSON/SSE listing filter. Only the
+    four known annotation hints are filtered on those five tools; unknown
+    annotation members, conservative hints, names, input/output schemas and
+    all other metadata survive. Child annotations, concurrency lanes and
+    call authorization are unchanged. Other products do not opt in.
+  - This is a local manual port, not a PaaS source refresh. The fork base,
+    dependency locks and clean merged-main image gate remain unchanged.
+    Target-host build and upgrade are separate from this source change.
 - 2026-12-02, Odoo 20 accounts (`paas-48f394d-podman.4` for Odoo only):
   - Manually ported the profile-limit change from PaaS
     `WOOWTECH/woow-mcp-server` commit

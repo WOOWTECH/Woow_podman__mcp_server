@@ -17,6 +17,8 @@ from pydantic import BaseModel
 
 from mcp_admin_core.operation_policy import OperationSpec
 
+from .tool_annotations import filter_tool_annotations
+
 
 class ToolCategory(str, Enum):
     """Categories for organizing Odoo MCP tools."""

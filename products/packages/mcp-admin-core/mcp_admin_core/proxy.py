@@ -1049,6 +1049,7 @@ async def _relay(request: Request, path: str, token: str, *, store, lease, body,
     disabled, _ = operation_policy.read_policy(tools_config)
     registry = getattr(request.app.state, "tool_registry", None)
     canonical_arguments = getattr(registry, "normalize_arguments", None) is not None
+    filter_annotations = getattr(registry, "filter_tool_annotations", None)
 
     def check_wire_size(value):
         # n8n canonical escaping/batch rewriting may grow an accepted UTF-8
@@ -1083,6 +1084,8 @@ async def _relay(request: Request, path: str, token: str, *, store, lease, body,
         body = operation_policy.rewrite_blocked_calls(rpc, blocked, canonical=canonical_arguments)
         forward_headers.pop("content-length", None)
     wants_tools_list = rpc is not None and tool_filter.requests_method(rpc, "tools/list")
+    annotation_ids = tuple(m["id"] for m in tool_filter.messages(rpc)
+                           if m.get("method") == "tools/list" and "id" in m)
 
     try:
         check_wire_size(body)
@@ -1315,7 +1318,7 @@ async def _relay(request: Request, path: str, token: str, *, store, lease, body,
     def access_changed_tail() -> bytes:
         return interruption.tail(ACCESS_CHANGED_ERROR_CODE, ACCESS_CHANGED_MESSAGE)
 
-    if wants_tools_list and disabled and content_type.startswith("application/json"):
+    if wants_tools_list and (disabled or filter_annotations is not None) and content_type.startswith("application/json"):
         # tools/list 的 JSON 回應有界，整包讀完後移除被停用的工具
         try:
             raw = await lease.run(upstream_resp.aread())
@@ -1332,7 +1335,8 @@ async def _relay(request: Request, path: str, token: str, *, store, lease, body,
         finally:
             await upstream_resp.aclose()
         return LeasedResponse(
-            tool_filter.filter_json_body(raw, disabled),
+            tool_filter.filter_json_body(raw, disabled, filter_annotations=filter_annotations,
+                                        annotation_ids=annotation_ids),
             lease=lease,
             status_code=upstream_resp.status_code,
             headers=resp_headers,
@@ -1346,6 +1350,8 @@ async def _relay(request: Request, path: str, token: str, *, store, lease, body,
         tool_filter.SseToolsFilter(
             lambda: _read_stream_disabled(store),
             endpoint_prefix=f"{request.scope.get('root_path', '')}/private_{token}",
+            filter_annotations=filter_annotations if wants_tools_list or request.method == "GET" else None,
+            annotation_ids=None if request.method == "GET" else annotation_ids,
         )
         if content_type.startswith("text/event-stream")
         else None
