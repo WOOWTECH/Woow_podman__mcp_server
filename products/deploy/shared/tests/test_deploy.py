@@ -45,7 +45,7 @@ def test_installer_and_release_verifier_resolve_odoo_override_and_old_product_ta
     for product in catalog["products"]:
         fields = subprocess.check_output([sys.executable, str(SHARED / "catalog.py"), "get", product]).split(b"\0")
         assert len(fields) == 6 and fields[-1] == b""
-        expected = "paas-48f394d-podman.4" if product == "odoo" else "paas-48f394d-podman.3"
+        expected = "paas-48f394d-podman.5" if product == "odoo" else "paas-48f394d-podman.3"
         assert fields[3].decode() == expected
         if product == "headscale":
             expected = "0.1.7-podman.2"

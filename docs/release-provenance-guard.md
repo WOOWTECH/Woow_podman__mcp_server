@@ -15,8 +15,8 @@ redesign before a signing key is used again. Until then, releases are unsigned.
 
 The shared image version is the fallback; `products.<name>.image_version` in
 the catalog can select a separate release for one product. The installer,
-build script and verifier all honor it. Odoo's 20-account release uses
-`paas-48f394d-podman.4` while the other shared products stay on `.3` and
+build script and verifier all honor it. Odoo's 20-account release with the
+outward annotation correction uses `paas-48f394d-podman.5`, while the other shared products stay on `.3` and
 Headscale keeps its own `VERSION`. Build only `odoo` for this release; the
 clean-checkout and merged-main gates are unchanged. See the
 [Odoo release runbook](odoo-20-accounts.md), including explicit upgrade

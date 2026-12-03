@@ -10,10 +10,18 @@
 
 `products/deploy/catalog.json` 的共用 `image_version` 仍為
 `paas-48f394d-podman.3`，只有 `products.odoo.image_version` 覆寫為
-`paas-48f394d-podman.4`。Headscale 的 `VERSION` 仍為 `0.1.7-podman.2`。
+`paas-48f394d-podman.5`（20 帳號版 `.4` 加上對外工具 hints 修正）。
+Headscale 的 `VERSION` 仍為 `0.1.7-podman.2`。
 `shared/catalog.py`、`build-release-images.sh`、`release_preflight.py` 都使用
 同一個「產品覆寫，否則共用版本」規則；release wiring 驗證覆寫也符合 fork base。
 下列正式發行步驟只建置 Odoo，其他產品保留既有版本。
+
+`.5` 在 gateway 的 JSON／SSE `tools/list` 邊界，對 `submit_async_task`、
+`cancel_async_task`、`index_knowledge`、`preview_write`、`validate_write`
+沿用 HA 的 `CAUTIOUS_HINTS`：省略不符合保守值的已知 hints，保留已有的
+保守值、未知 annotation 欄位及其餘工具 metadata。工具名稱、input/output schema、
+child annotations、執行 lane 與寫入授權均維持原值。
+此來源變更仍須通過 PR／merged-main 發行流程後才能建置目標主機映像。
 
 Odoo 的 20 帳號包含預設帳號。每個帳號有獨立設定、token、工具權限、連線及
 子行程 port。第 21 個回 HTTP 409／`profile_limit_reached`。其他產品的
@@ -123,7 +131,7 @@ git fetch origin
 git checkout --detach origin/main
 products/deploy/build-release-images.sh odoo
 products/deploy/shared/tests/container-smoke.sh odoo \
-  localhost/woow-odoo-mcp-admin:paas-48f394d-podman.4
+  localhost/woow-odoo-mcp-admin:paas-48f394d-podman.5
 
 # 在已授權的交付主機，選擇其中一個：
 products/deploy/manage.sh odoo install --skip-release-signature

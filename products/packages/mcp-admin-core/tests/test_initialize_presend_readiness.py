@@ -569,6 +569,8 @@ async def test_managed_stop_cancels_dispatch_before_stopping_child(make_app, mon
 async def test_deadline_returns_while_stubborn_transport_remains_fenced(make_app, monkeypatch):
     from mcp_admin_core import proxy
     entered = asyncio.Event()
+    expire = asyncio.Event()
+    cancelled = asyncio.Event()
     release = asyncio.Event()
     closed = asyncio.Event()
     sent = []
@@ -583,10 +585,29 @@ async def test_deadline_returns_while_stubborn_transport_remains_fenced(make_app
         try:
             await release.wait()
         except asyncio.CancelledError:
+            cancelled.set()
             await release.wait()
         return httpx.Response(200, stream=Stream())
     app, pm, ready, probe = fixture_gateway(make_app, monkeypatch, upstream)
-    monkeypatch.setattr(proxy, 'INITIALIZE_READY_TIMEOUT', .12)
+    bounded_send = proxy._bounded_initialize_send
+
+    async def expire_dispatch(tasks, *, timeout, return_when):
+        assert timeout > 0
+        await expire.wait()
+        return await asyncio.wait(tasks, timeout=0, return_when=return_when)
+
+    async def controlled_deadline(*args, **kwargs):
+        # Exercise the real timeout/cancellation path only after transport entry.
+        # A 120ms startup budget can expire during readiness on a busy runner,
+        # never reaching the stubborn transport this test is meant to fence.
+        # The shared readiness/dispatch budget is covered by the adjacent test.
+        with monkeypatch.context() as patch:
+            patch.setattr(proxy, 'asyncio', SimpleNamespace(**{
+                **vars(asyncio), 'wait': expire_dispatch,
+            }))
+            return await bounded_send(*args, **kwargs)
+
+    monkeypatch.setattr(proxy, '_bounded_initialize_send', controlled_deadline)
     request = None
     try:
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as c:
@@ -597,12 +618,17 @@ async def test_deadline_returns_while_stubborn_transport_remains_fenced(make_app
             assert pm._initialize_waiters == 1
             ready.set()
             await asyncio.wait_for(entered.wait(), 1)
+            assert not request.done() and len(pm._initialize_dispatches) == 1
+            expire.set()
             response = await asyncio.wait_for(asyncio.shield(request), .4)
             assert response.status_code == 503 and sent == [1]
+            await asyncio.wait_for(cancelled.wait(), 1)
             assert len(pm._initialize_dispatches) == 1
             with pytest.raises(RuntimeError, match='did not stop'):
                 await pm._quiesce_initialize_dispatches()
     finally:
+        ready.set()
+        expire.set()
         release.set()
         if request is not None:
             await asyncio.gather(request, return_exceptions=True)
