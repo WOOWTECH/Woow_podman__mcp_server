@@ -14,8 +14,9 @@ All notable changes to this project will be documented in this file.
   不再只有 access token。
 - 登入要同時符合 HTTP 200、回應是 `{"ok": true}`、帶回一個未過期的 session cookie，才算成功；
   否則在讀取之前就停下並回報 Dashboard 回應格式不符。讀取遇到 401 時重新登入，次數有上限。
-- 相容 Hermes v0.22.5 與 v0.23.6；HTTP 與 HTTPS、根路徑與代理路徑前綴都有測試
-  （`tests/test_dashboard_contract.py`）。v0.23.6 另在 PaaS 正式站的會員服務實際讀取確認；
+- 相容 Hermes v0.22.5 與 v0.23.6；HTTPS 與 HTTP 各配根路徑、代理路徑前綴，四種組合都有測試
+  （`tests/test_dashboard_contract.py` 的 `test_read`，用模擬 Dashboard，不是真的 TLS 代理）。
+  v0.23.6 另在 PaaS 正式站的會員服務實際讀取確認；
   v0.22.5 是對照它的原始碼（登入回 `{"ok": true}`、HTTP 用無前綴名稱）確認。v0.17.0 未查證。
 - 已知限制：`dashboard_url` 要用 Hermes 實際看到的 scheme。網址寫 `http://`、Hermes 卻因
   `X-Forwarded-Proto: https` 發出 Secure cookie 時，cookie 不會送出，結果仍是 401

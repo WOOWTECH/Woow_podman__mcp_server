@@ -9,8 +9,9 @@
 ## 版本與容量
 
 `products/deploy/catalog.json` 的共用 `image_version` 仍為
-`paas-48f394d-podman.3`，只有 `products.odoo.image_version` 覆寫為
+`paas-48f394d-podman.3`，`products.odoo.image_version` 覆寫為
 `paas-48f394d-podman.5`（20 帳號版 `.4` 加上對外工具 hints 修正）。
+（Hermes 另以 `products.hermes.image_version` 使用 `.6`，見 [`products/PROVENANCE.md`](../products/PROVENANCE.md)。）
 Headscale 的 `VERSION` 仍為 `0.1.7-podman.2`。
 `shared/catalog.py`、`build-release-images.sh`、`release_preflight.py` 都使用
 同一個「產品覆寫，否則共用版本」規則；release wiring 驗證覆寫也符合 fork base。

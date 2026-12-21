@@ -31,12 +31,15 @@ Product install and upgrade require one of two things:
   image that `products/deploy/build-release-images.sh` built from merged `main`.
 
 See the [release proof and trust limits](docs/release-provenance-guard.md).
-Odoo supports 20 accounts with a separate `.4` image version and a 3g default
+Odoo supports 20 accounts with a separate `.5` image version and a 3g default
 for new installs. Existing upgrades keep their memory limit unless `--memory`
 is supplied; see the [Odoo delivery and verification runbook](docs/odoo-20-accounts.md).
 Hermes uses its own `.6` image version for the Dashboard login fix (Hermes
 v0.23.6 over HTTPS); a host that already runs Hermes must rebuild the image
-from merged `main` and run `upgrade`.
+from merged `main` and run `upgrade`. Set Hermes `dashboard_url` to the scheme
+Hermes itself sees: an `http://` URL while Hermes sees HTTPS through
+`X-Forwarded-Proto` means the Secure session cookie is not sent back and reads
+still return 401.
 The paths above are placeholders. Product installers reject `--rebuild` and
 require a prebuilt, reviewed image.
 
