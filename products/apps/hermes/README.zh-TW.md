@@ -369,6 +369,7 @@ Gateway 服務狀態監控與遠端重啟控制。
 - **Node.js 26+**（前端建構；CI 與映像用 26.12.1）
 - **Docker / Podman**（容器部署）
 - **K3s / K8s**（Kubernetes 部署，選用）
+- **Hermes Agent v0.22.5 或 v0.23.6**（正式站 v0.23.6）；`dashboard_url` 要用 Hermes 實際看到的 scheme（在 HTTPS 代理後面就用 `https://`），否則 Secure session cookie 不會送回，讀取會 401
 
 ### 方式一：Docker Compose（推薦）
 

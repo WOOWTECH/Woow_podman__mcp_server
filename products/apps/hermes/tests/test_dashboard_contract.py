@@ -52,7 +52,8 @@ def dashboard(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tool", ["session", "cron", "stored"])
 @pytest.mark.parametrize("prefix,scheme,permissive", [
-    ("", "https", False), ("/dashboard", "https", False), ("", "http", False), ("", "https", True)])
+    ("", "https", False), ("/dashboard", "https", False), ("", "http", False), ("/dashboard", "http", False),
+    ("", "https", True)])
 async def test_read(dashboard, tool, prefix, scheme, permissive):
     state = dashboard(prefix, scheme, permissive)
     try:

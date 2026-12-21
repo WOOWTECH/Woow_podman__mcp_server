@@ -31,8 +31,12 @@ products/deploy/manage.sh emqx upgrade \
 完整步驟見[發行證明與信任限制](docs/release-provenance-guard.md)。上方路徑是佔位範例。
 產品安裝程式會拒絕 `--rebuild`，只接受事先建置及審查的映像。
 
-Odoo 20 帳號使用獨立 `.4` 映像版號，全新安裝預設 3g；既有升級未傳 `--memory`
+Odoo 20 帳號使用獨立 `.5` 映像版號，全新安裝預設 3g；既有升級未傳 `--memory`
 就保留原記憶體上限。詳見 [Odoo 交付與驗證](docs/odoo-20-accounts.md)。
+Hermes 使用獨立 `.6` 映像版號，內含 Dashboard 登入修正（Hermes v0.23.6 走 HTTPS）；
+已安裝 Hermes 的主機要從已合併的 `main` 重新建置映像，再執行 `upgrade`。
+Hermes 的 `dashboard_url` 要用 Hermes 實際看到的 scheme：網址寫 `http://`、Hermes 卻因
+`X-Forwarded-Proto` 認為是 HTTPS 時，Secure session cookie 不會送回，讀取仍是 401。
 
 Headscale 的專用安裝方式見[產品說明](products/deploy/headscale/README.md)，包括 GUI
 預設網址 `http://127.0.0.1:18081/`、首次登入、Origin、Headscale API 連線和備份。
