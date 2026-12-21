@@ -11,9 +11,10 @@ import time
 import httpx
 
 from mcp_admin_core.profiles import current_profile_id
+from hermes_mcp_server.dashboard_session import login_state
 
 _CACHE_SECRET = secrets.token_bytes(32)
-_cookie_cache: dict[tuple[str, str], tuple[str, float]] = {}
+_cookie_cache: dict[tuple[str, str], tuple[httpx.Cookies, float]] = {}
 
 
 def _cache_key(url: str, username: str, password: str) -> tuple[str, str]:
@@ -23,7 +24,7 @@ def _cache_key(url: str, username: str, password: str) -> tuple[str, str]:
     return current_profile_id(), fingerprint
 
 
-async def dashboard_cookie(url: str, username: str, password: str) -> str:
+async def dashboard_cookie(url: str, username: str, password: str) -> httpx.Cookies:
     """Return this profile's Dashboard cookie, logging in when it is absent or expired."""
     key = _cache_key(url, username, password)
     now = time.time()
@@ -38,13 +39,9 @@ async def dashboard_cookie(url: str, username: str, password: str) -> str:
             f"{url.rstrip('/')}/auth/password-login",
             json={"provider": "basic", "username": username, "password": password},
         )
-        response.raise_for_status()
-        for header in response.headers.get_list("set-cookie"):
-            if "hermes_session_at=" in header:
-                cookie = header.split("hermes_session_at=")[1].split(";")[0].strip('"')
-                _cookie_cache[key] = (cookie, time.time() + 600)
-                return cookie
-    return ""
+        state = login_state(response)
+        _cookie_cache[key] = (state, time.time() + 600)
+        return state
 
 
 def remove_profile(profile_id: str) -> None:

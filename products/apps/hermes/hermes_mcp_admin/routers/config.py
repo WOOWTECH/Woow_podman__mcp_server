@@ -32,6 +32,7 @@ from mcp_admin_core.util.mask import mask_secret
 from mcp_admin_core.util.secrets import drop_blank_secrets
 
 from hermes_mcp_server import errors
+from hermes_mcp_server.dashboard_session import login_state
 
 logger = logging.getLogger(__name__)
 
@@ -269,26 +270,17 @@ async def test_dashboard() -> ConnectionTestResult:
         return ConnectionTestResult(success=False, message=f"dashboard_url blocked by SSRF protection: {reason}")
 
     try:
-        # Login to get session cookie (v0.17.0 uses cookie-based auth)
         async with httpx.AsyncClient(timeout=10.0) as client:
             login_resp = await client.post(
                 f"{dashboard_url.rstrip('/')}/auth/password-login",
                 json={"provider": "basic", "username": username, "password": password},
             )
-            login_resp.raise_for_status()
-            cookie = ""
-            for h in login_resp.headers.get_list("set-cookie"):
-                if "hermes_session_at=" in h:
-                    cookie = h.split("hermes_session_at=")[1].split(";")[0].strip('"')
-                    break
-            if not cookie:
-                return ConnectionTestResult(success=False, message="Login succeeded but no session cookie returned")
-            resp = await client.get(
-                f"{dashboard_url.rstrip('/')}/api/config",
-                headers={"Cookie": f'hermes_session_at="{cookie}"'},
-            )
+            login_state(login_resp)
+            resp = await client.get(f"{dashboard_url.rstrip('/')}/api/config")
             resp.raise_for_status()
-            body = resp.json()
+            body = errors.dashboard_json(resp, require_object=True)
+    except (errors.DashboardResponseShapeError, errors.DashboardResponseDecodeError):
+        return ConnectionTestResult(success=False, message="Unexpected Dashboard login or config response")
     except errors.TRANSLATABLE as exc:
         return _connection_failure(exc, "dashboard", dashboard_url)
     except Exception as exc:  # catch-all

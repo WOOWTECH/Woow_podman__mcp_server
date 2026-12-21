@@ -52,7 +52,7 @@ class FakeDashboard:
                 status, headers = self.login_script.pop(0)
                 if status == 200:
                     headers = {**headers, "set-cookie": 'hermes_session_at="tok"; Path=/'}
-                return httpx.Response(status, json={"detail": "scripted"}, headers=headers)
+                return httpx.Response(status, json={"ok": True} if status == 200 else {"detail": "scripted"}, headers=headers)
             if self.accepted >= self.limit:
                 return httpx.Response(429, json={"detail": "Too many login attempts. Try again shortly."})
             self.accepted += 1
@@ -96,7 +96,9 @@ def _install(monkeypatch, dashboard: FakeDashboard) -> None:
 
 
 async def _login() -> str:
-    return await hermes_server._dashboard_login(DASHBOARD, "admin", "dash-pw")
+    state = await hermes_server._dashboard_login(DASHBOARD, "admin", "dash-pw")
+    assert isinstance(state, httpx.Cookies)
+    return state["hermes_session_at"].strip('"')
 
 
 # ---------------------------------------------------------------------------

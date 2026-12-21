@@ -46,7 +46,7 @@ async def _get_conn() -> dict[str, str]:
     return conn
 
 
-async def _dashboard_cookie(conn: dict[str, str]) -> str:
+async def _dashboard_cookie(conn: dict[str, str]) -> httpx.Cookies:
     """Login to Dashboard and return session cookie. Caches for 10 minutes."""
     url = conn.get("dashboard_url", "")
     if not url:
@@ -72,10 +72,9 @@ async def _dashboard_get(path: str) -> Any:
         raise HTTPException(502, "Dashboard URL not configured")
     cookie = await _dashboard_cookie(conn)
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with httpx.AsyncClient(timeout=15.0, cookies=cookie) as client:
             resp = await client.get(
                 f"{url.rstrip('/')}{path}",
-                headers={"Cookie": f'hermes_session_at="{cookie}"'},
             )
             if resp.status_code == 404:
                 return None
@@ -99,10 +98,9 @@ async def _dashboard_post(path: str, data: Any = None) -> Any:
         raise HTTPException(502, "Dashboard URL not configured")
     cookie = await _dashboard_cookie(conn)
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with httpx.AsyncClient(timeout=15.0, cookies=cookie) as client:
             resp = await client.post(
                 f"{url.rstrip('/')}{path}",
-                headers={"Cookie": f'hermes_session_at="{cookie}"'},
                 json=data,
             )
             resp.raise_for_status()
@@ -122,10 +120,9 @@ async def _dashboard_put(path: str, data: Any = None) -> Any:
         raise HTTPException(502, "Dashboard URL not configured")
     cookie = await _dashboard_cookie(conn)
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with httpx.AsyncClient(timeout=15.0, cookies=cookie) as client:
             resp = await client.put(
                 f"{url.rstrip('/')}{path}",
-                headers={"Cookie": f'hermes_session_at="{cookie}"'},
                 json=data,
             )
             resp.raise_for_status()
@@ -145,10 +142,9 @@ async def _dashboard_delete(path: str) -> Any:
         raise HTTPException(502, "Dashboard URL not configured")
     cookie = await _dashboard_cookie(conn)
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with httpx.AsyncClient(timeout=15.0, cookies=cookie) as client:
             resp = await client.delete(
                 f"{url.rstrip('/')}{path}",
-                headers={"Cookie": f'hermes_session_at="{cookie}"'},
             )
             if resp.status_code == 204:
                 return {"ok": True}

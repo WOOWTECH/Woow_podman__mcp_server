@@ -48,12 +48,12 @@ async def _check_gateway(gateway_url: str, api_key: str) -> dict[str, Any]:
         return {"healthy": False, "url": gateway_url, "error": str(exc)}
 
 
-async def _dashboard_login(dashboard_url: str, username: str, password: str) -> str:
+async def _dashboard_login(dashboard_url: str, username: str, password: str) -> httpx.Cookies | None:
     """Login to Dashboard and return session cookie (cached 10 min)."""
     try:
         return await dashboard_cookie(dashboard_url, username, password)
     except Exception:
-        return ""
+        return None
 
 
 async def _check_dashboard(dashboard_url: str, username: str, password: str) -> dict[str, Any]:
@@ -67,10 +67,9 @@ async def _check_dashboard(dashboard_url: str, username: str, password: str) -> 
         cookie = await _dashboard_login(dashboard_url, username, password)
         if not cookie:
             return {"healthy": False, "url": dashboard_url, "error": "Login failed"}
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=10.0, cookies=cookie) as client:
             resp = await client.get(
                 f"{dashboard_url.rstrip('/')}/api/status",
-                headers={"Cookie": f'hermes_session_at="{cookie}"'},
             )
             resp.raise_for_status()
             status_data = resp.json() if resp.status_code == 200 else {}
@@ -141,12 +140,11 @@ async def get_health() -> dict[str, Any]:
         try:
             cookie = await _dashboard_login(dashboard_url, dashboard_user, dashboard_pw)
             if cookie:
-                headers = {"Cookie": f'hermes_session_at="{cookie}"'}
-                async with httpx.AsyncClient(timeout=10.0) as client:
+                async with httpx.AsyncClient(timeout=10.0, cookies=cookie) as client:
                     # /api/config → model, toolsets, lsp servers
                     try:
                         r = await client.get(
-                            f"{dashboard_url.rstrip('/')}/api/config", headers=headers,
+                            f"{dashboard_url.rstrip('/')}/api/config",
                         )
                         if r.status_code == 200:
                             cfg = r.json()
@@ -188,7 +186,7 @@ async def get_health() -> dict[str, Any]:
                     # /api/skills
                     try:
                         r = await client.get(
-                            f"{dashboard_url.rstrip('/')}/api/skills", headers=headers,
+                            f"{dashboard_url.rstrip('/')}/api/skills",
                         )
                         if r.status_code == 200:
                             sdata = r.json()
@@ -214,7 +212,6 @@ async def get_health() -> dict[str, Any]:
                     try:
                         r = await client.get(
                             f"{dashboard_url.rstrip('/')}/api/sessions",
-                            headers=headers,
                         )
                         if r.status_code == 200:
                             sess = r.json()

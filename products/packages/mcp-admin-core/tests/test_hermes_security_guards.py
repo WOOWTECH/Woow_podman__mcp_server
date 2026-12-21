@@ -398,7 +398,7 @@ def proxy(store_env, monkeypatch):
         return real(*args, **kwargs)
 
     async def cookie(conn):
-        return "c"
+        return httpx.Cookies({"hermes_session_at": "c"})
 
     monkeypatch.setattr(dashboard_proxy.httpx, "AsyncClient", client)
     monkeypatch.setattr(dashboard_proxy, "_dashboard_cookie", cookie)
