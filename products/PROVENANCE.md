@@ -39,6 +39,24 @@ The GitHub mirror of PaaS keeps following Gitea, so it is a convenient source.
 
 ### Changes made here since the fork
 
+- 2026-12-21, Hermes Dashboard login (`paas-48f394d-podman.6` for Hermes only):
+  - Ported by hand in #46 (merge `b3fdad25`) from PaaS
+    `WOOWTECH/woow-mcp-server` pull request #165 on Gitea (merge
+    `f8ef747a8f4bc92829bb13e61488810102ac5b65`). That number is a
+    `woow-mcp-server` pull request, not one in the PaaS platform repository.
+  - Hermes v0.23.6 over HTTPS names the session cookie after the request
+    shape (`__Host-hermes_session_at` at the root, `__Secure-` beneath a proxy
+    prefix). The old clients copied a bare `hermes_session_at` value into a
+    `Cookie` header, so every Dashboard read got 401. The MCP tools and the
+    admin Dashboard proxy, health and Test connection now keep the HTTPX cookie
+    jar from the password login and let HTTPX scope it. A login counts only
+    when it returns HTTP 200, `{"ok": true}` and a live session cookie.
+  - `.4` and `.5` are taken by the two Odoo releases, so this is the next
+    unused number under the fork base. The shared images stay on `.3`, Odoo on
+    `.5`, and Headscale, which has no Hermes app, on `0.1.7-podman.2`. The fork
+    base, dependency locks and the clean merged-main image gate are unchanged.
+    Hosts that already run Hermes must rebuild and upgrade; nothing updates
+    them automatically.
 - 2026-12-03, Odoo outward tool annotations (`paas-48f394d-podman.5` for Odoo only):
   - Ported `CAUTIOUS_HINTS` and its known-hint retention rule from HA
     `WOOWTECH/Woow_ha_mcp_addons` commit
@@ -156,11 +174,6 @@ management GUI, operation policy, Origin checks, session revocation, and the
 optional PaaS binding. The HA Add-on's Headscale child came from the same
 source family at `d7c78aaeff001f5fcf87f69ecd3db290396a5906`, with HA-specific
 authorization and ingress adaptation.
-
-The Hermes product also takes the Dashboard authentication fix from PaaS PR
-#165 (merge `f8ef747a8f4bc92829bb13e61488810102ac5b65`). This brings over
-the scoped HTTPX cookie state and login contract tests without changing the
-Podman fork base or its packaging.
 
 At the fork base, the only Headscale application/core source edit was
 `deployment_kind="podman"` in `apps/headscale/headscale_mcp_admin/main.py`.

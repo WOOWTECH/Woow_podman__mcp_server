@@ -34,6 +34,9 @@ See the [release proof and trust limits](docs/release-provenance-guard.md).
 Odoo supports 20 accounts with a separate `.4` image version and a 3g default
 for new installs. Existing upgrades keep their memory limit unless `--memory`
 is supplied; see the [Odoo delivery and verification runbook](docs/odoo-20-accounts.md).
+Hermes uses its own `.6` image version for the Dashboard login fix (Hermes
+v0.23.6 over HTTPS); a host that already runs Hermes must rebuild the image
+from merged `main` and run `upgrade`.
 The paths above are placeholders. Product installers reject `--rebuild` and
 require a prebuilt, reviewed image.
 

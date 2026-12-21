@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased] - 2026-12-21（映像 `paas-48f394d-podman.6`）
+
+### Fixed（Dashboard 登入：Hermes v0.23.6 走 HTTPS 時讀取一律 401）
+- Hermes v0.23.6 走 HTTPS 時，session cookie 名稱跟著請求形態走：根路徑是 `__Host-hermes_session_at`，
+  在反向代理的路徑前綴底下是 `__Secure-hermes_session_at`，而且只認這個名稱。舊版從 `Set-Cookie` 取出值，
+  再自己組一個沒有前綴的 `hermes_session_at` 送回去，所以 sessions、cron、設定等 Dashboard 讀取全部 401。
+- MCP 工具（`hermes_session`、`hermes_cron` 等）與管理後台（Dashboard 直通、健康檢查、「測試連線」）改為
+  保留密碼登入回來的整個 HTTPX cookie jar，由 HTTPX 依網域、路徑與 Secure 屬性決定送哪些 cookie，
+  不再自己組 `Cookie` header。因此登入時 Hermes 發的其他 cookie（例如 `hermes_session_rt`）也會一起送回，
+  不再只有 access token。
+- 登入要同時符合 HTTP 200、回應是 `{"ok": true}`、帶回一個未過期的 session cookie，才算成功；
+  否則在讀取之前就停下並回報 Dashboard 回應格式不符。讀取遇到 401 時重新登入，次數有上限。
+- 相容 Hermes v0.22.5 與 v0.23.6；HTTP 與 HTTPS、根路徑與代理路徑前綴都有測試
+  （`tests/test_dashboard_contract.py`）。v0.23.6 另在 PaaS 正式站的會員服務實際讀取確認；
+  v0.22.5 是對照它的原始碼（登入回 `{"ok": true}`、HTTP 用無前綴名稱）確認。v0.17.0 未查證。
+- 已知限制：`dashboard_url` 要用 Hermes 實際看到的 scheme。網址寫 `http://`、Hermes 卻因
+  `X-Forwarded-Proto: https` 發出 Secure cookie 時，cookie 不會送出，結果仍是 401
+  （錯誤訊息會說帳密被拒，但其實是網址 scheme 不對）。
+- 從 `WOOWTECH/woow-mcp-server` PR #165（Gitea，merge `f8ef747a`）移植，Podman #46（merge `b3fdad25`）。
+  已安裝的主機不會自動更新，要重新建置映像並執行 upgrade（見 `docs/release-provenance-guard.md`）。
+
 ## [Unreleased] - 2026-11-17
 
 ### Fixed（`hermes_cron`：確認停用建立的排程真的停用；`update` 可暫停／恢復）

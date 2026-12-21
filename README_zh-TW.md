@@ -33,6 +33,8 @@ products/deploy/manage.sh emqx upgrade \
 
 Odoo 20 帳號使用獨立 `.4` 映像版號，全新安裝預設 3g；既有升級未傳 `--memory`
 就保留原記憶體上限。詳見 [Odoo 交付與驗證](docs/odoo-20-accounts.md)。
+Hermes 使用獨立 `.6` 映像版號，內含 Dashboard 登入修正（Hermes v0.23.6 走 HTTPS）；
+已安裝 Hermes 的主機要從已合併的 `main` 重新建置映像，再執行 `upgrade`。
 
 Headscale 的專用安裝方式見[產品說明](products/deploy/headscale/README.md)，包括 GUI
 預設網址 `http://127.0.0.1:18081/`、首次登入、Origin、Headscale API 連線和備份。

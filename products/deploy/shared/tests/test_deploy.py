@@ -35,17 +35,20 @@ def test_catalog_covers_active_paas_apps_and_uses_separate_ports():
     assert "vk" not in names
 
 
-def test_installer_and_release_verifier_resolve_odoo_override_and_old_product_tags():
+def test_installer_and_release_verifier_resolve_product_overrides_and_old_product_tags():
     spec = importlib.util.spec_from_file_location("preflight", SHARED.parent / "release_preflight.py")
     preflight = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(preflight)
     catalog = module("catalog").load()
     assert catalog["paas_source_commit"] == "48f394d6fbce3c38a22b75f06e51ec208f230d91"
     assert catalog["image_version"] == "paas-48f394d-podman.3"
+    overrides = {"odoo": "paas-48f394d-podman.5", "hermes": "paas-48f394d-podman.6"}
+    assert {name: item["image_version"] for name, item in catalog["products"].items()
+            if "image_version" in item} == overrides
     for product in catalog["products"]:
         fields = subprocess.check_output([sys.executable, str(SHARED / "catalog.py"), "get", product]).split(b"\0")
         assert len(fields) == 6 and fields[-1] == b""
-        expected = "paas-48f394d-podman.5" if product == "odoo" else "paas-48f394d-podman.3"
+        expected = overrides.get(product, "paas-48f394d-podman.3")
         assert fields[3].decode() == expected
         if product == "headscale":
             expected = "0.1.7-podman.2"
