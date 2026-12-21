@@ -423,7 +423,7 @@ async def test_nonmutating_401_still_refreshes_cookie_at_most_once(second_status
 
     async def refresh():
         refreshes.append(True)
-        return "owned-refreshed-cookie"
+        return httpx.Cookies({"hermes_session_at": '"owned-refreshed-cookie"'})
 
     async with hermes._relogin_on_401(
         httpx.AsyncClient(

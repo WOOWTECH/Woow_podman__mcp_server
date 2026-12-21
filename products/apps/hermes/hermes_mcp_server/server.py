@@ -28,6 +28,7 @@ from mcp_admin_core.tool_error_text import keep_error_text
 from pydantic import StrictInt
 
 from . import errors, session_mutations
+from .dashboard_session import login_state
 
 # ---------------------------------------------------------------------------
 # MCP server instance（MCP SDK 2.x 的 MCPServer，即 1.x 的 FastMCP；#78）
@@ -195,7 +196,7 @@ def _gateway_client(url: str, api_key: str, timeout: float | httpx.Timeout = 30.
 
 # Dashboard cookie cache: {url#憑證指紋: (cookie, expiry)}
 # AI-HMCP-003-1：鍵含帳密指紋（換了帳密就不沿用舊 cookie），遇 401 清除並重登一次（見 _get_dashboard_client）。
-_cookie_cache: dict[str, tuple[str, float]] = {}
+_cookie_cache: dict[str, tuple[httpx.Cookies, float]] = {}
 
 # 登入的 single-flight 鎖：{快取鍵: asyncio.Lock}（AI-HER-PERF-1；鍵同 _cookie_cache）。
 # Hermes dashboard 的 /auth/password-login 每個來源 IP 每 60 秒只放 10 次（成功也算），且 429 不帶 Retry-After。
@@ -235,14 +236,14 @@ def _cookie_key(url: str, username: str, password: str) -> str:
     return f"{url}#{digest}"
 
 
-def _cached_cookie(key: str) -> str | None:
+def _cached_cookie(key: str) -> httpx.Cookies | None:
     cached = _cookie_cache.get(key)
     if cached and cached[1] > time.time():
         return cached[0]
     return None
 
 
-async def _dashboard_login(url: str, username: str, password: str) -> str:
+async def _dashboard_login(url: str, username: str, password: str) -> httpx.Cookies:
     """Login to Hermes Dashboard and return session cookie (cached 10 min).
 
     同一個 dashboard_url 的並發登入合併成一次（single-flight），登入回 429 時退避重試（AI-HER-PERF-1）。
@@ -261,7 +262,7 @@ async def _dashboard_login(url: str, username: str, password: str) -> str:
         return await _password_login(url, username, password)
 
 
-async def _password_login(url: str, username: str, password: str) -> str:
+async def _password_login(url: str, username: str, password: str) -> httpx.Cookies:
     """實際打 /auth/password-login（呼叫端必須持有該 url 的登入鎖）。"""
     async with httpx.AsyncClient(base_url=url, timeout=10.0) as client:
         for attempt in range(LOGIN_MAX_RETRIES + 1):
@@ -284,29 +285,21 @@ async def _password_login(url: str, username: str, password: str) -> str:
                 f"{_ADMIN_HINTS['dashboard_password']} "
                 f"(Hermes Dashboard login returned HTTP {resp.status_code})"
             )
-        resp.raise_for_status()
-        for h in resp.headers.get_list("set-cookie"):
-            if "hermes_session_at=" in h:
-                token = h.split("hermes_session_at=")[1].split(";")[0].strip('"')
-                _cookie_cache[_cookie_key(url, username, password)] = (token, time.time() + 600)
-                return token
-        return ""
+        state = login_state(resp)
+        _cookie_cache[_cookie_key(url, username, password)] = (state, time.time() + 600)
+        return state
 
 
-def _cookie_header(cookie: str) -> str:
-    return f'hermes_session_at="{cookie}"'
-
-
-def _dashboard_client(url: str, cookie: str) -> httpx.AsyncClient:
-    """Create an httpx client for the Hermes Dashboard API with cookie auth."""
+def _dashboard_client(url: str, cookie: httpx.Cookies) -> httpx.AsyncClient:
     return httpx.AsyncClient(
         base_url=_require_url(url, "dashboard_url"),
-        headers={"Content-Type": "application/json", "Cookie": _cookie_header(cookie)},
+        headers={"Content-Type": "application/json"},
+        cookies=cookie,
         timeout=30.0,
     )
 
 
-def _relogin_on_401(client: httpx.AsyncClient, relogin: Callable[[], Awaitable[str]]) -> httpx.AsyncClient:
+def _relogin_on_401(client: httpx.AsyncClient, relogin: Callable[[], Awaitable[httpx.Cookies]]) -> httpx.AsyncClient:
     """dashboard 回 401（Hermes 重啟或輪替後舊 cookie 失效）時：清快取、重登一次、重送同一個請求。
 
     只重試一次：重登後仍 401（或登入本身 401＝密碼已變）就把錯誤交給呼叫端，公開訊息走固定安全分類
@@ -323,9 +316,9 @@ def _relogin_on_401(client: httpx.AsyncClient, relogin: Callable[[], Awaitable[s
             return response
         retry = pending.pop()
         await response.aclose()
-        header = _cookie_header(await retry())
-        client.headers["Cookie"] = header
-        request.headers["Cookie"] = header
+        client.cookies = await retry()
+        request.headers.pop("Cookie", None)
+        client.cookies.set_cookie_header(request)
         return await send(request, **kwargs)
 
     client.send = send_with_relogin  # type: ignore[method-assign]
@@ -342,11 +335,11 @@ async def _get_dashboard_client(conn: dict) -> httpx.AsyncClient:
     username, password = conn.get("dashboard_username", ""), conn.get("dashboard_password", "")
     cookie = await _dashboard_login(url, username, password)
 
-    async def relogin() -> str:
+    async def relogin() -> httpx.Cookies:
         # 只清掉「我剛用過、被拒的那個」cookie：多個 session 同時 401 時，晚到的不會把別人剛重登拿到的新 cookie
         # 也清掉，重登仍經 _dashboard_login 的 single-flight 合併成一次（不撞 247 的登入限流）。
         key = _cookie_key(url, username, password)
-        if _cookie_cache.get(key, ("",))[0] == cookie:
+        if _cookie_cache.get(key, (None,))[0] is cookie:
             _cookie_cache.pop(key, None)
         return await _dashboard_login(url, username, password)
 
@@ -928,7 +921,7 @@ async def hermes_session(
             resp = await client.get("/api/sessions")
             resp.raise_for_status()
             data = errors.dashboard_json(resp, require_object=True)
-            sessions = data.get("sessions", [])
+            sessions = data.get("sessions")
             errors.dashboard_shape(isinstance(sessions, list) and all(isinstance(row, dict) for row in sessions))
             total = data.get("total", len(sessions))
             errors.dashboard_shape(type(total) is int and total >= 0)

@@ -157,6 +157,11 @@ optional PaaS binding. The HA Add-on's Headscale child came from the same
 source family at `d7c78aaeff001f5fcf87f69ecd3db290396a5906`, with HA-specific
 authorization and ingress adaptation.
 
+The Hermes product also takes the Dashboard authentication fix from PaaS PR
+#165 (merge `f8ef747a8f4bc92829bb13e61488810102ac5b65`). This brings over
+the scoped HTTPX cookie state and login contract tests without changing the
+Podman fork base or its packaging.
+
 At the fork base, the only Headscale application/core source edit was
 `deployment_kind="podman"` in `apps/headscale/headscale_mcp_admin/main.py`.
 For the other eight products, application and UI source was identical except:

@@ -19,7 +19,7 @@ def _dashboard_transport(monkeypatch):
         if request.url.path == "/auth/password-login":
             username = json.loads(request.content)["username"]
             logins.append(username)
-            return httpx.Response(200, headers={
+            return httpx.Response(200, json={"ok": True}, headers={
                 "set-cookie": f"hermes_session_at=session-{username}; Path=/",
             })
         cookie = request.headers.get("cookie", "")
